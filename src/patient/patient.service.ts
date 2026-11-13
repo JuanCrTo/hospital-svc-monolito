@@ -50,21 +50,13 @@ export class PatientService {
   }
 
   async register(dto: RegisterPatientRequestDto, tenantId: string): Promise<PatientResponseDto> {
-    const user = await this.userRepository.findOne({ where: { id: dto.userId } })
-    if (!user) throw new NotFoundException('User not found')
-
-    const membership = await this.membershipRepository.findOne({
-      where: { userId: dto.userId, tenantId, status: 'active' }
-    })
-    if (!membership) throw new NotFoundException('User is not an active member of this tenant')
-
-    const patientId = await this.persist(dto, tenantId, dto.userId)
+    const patientId = await this.persist(dto, tenantId, undefined)
     await this.auditService.record({
       action: 'CREATE',
       resourceType: 'patient',
       resourceId: patientId,
       tenantId,
-      afterSummary: { userId: dto.userId, identification: dto.identification }
+      afterSummary: { identificationType: dto.identificationType, identification: dto.identification }
     })
     return this.findById(patientId, tenantId)
   }
@@ -78,6 +70,7 @@ export class PatientService {
           manager.getRepository(PatientEntity).create({
             tenantId,
             userId,
+            identificationType: dto.identificationType,
             identification: dto.identification,
             firstname: dto.firstname,
             middlename: dto.middlename,

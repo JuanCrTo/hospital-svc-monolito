@@ -7,9 +7,16 @@ import { PatientContactRequestDto } from './patient-contact-request.dto'
 import { InsuranceCoverageRequestDto } from './insurance-coverage-request.dto'
 import { IsPastInDate } from 'src/decorators/validation/isPastInDate.decorator'
 
+export enum PatientIdentificationType { CEDULA = 'cedula', TARJETA_IDENTIDAD = 'tarjeta_identidad', REGISTRO_CIVIL = 'registro_civil', CEDULA_EXTRANJERIA = 'cedula_extranjeria', PASAPORTE = 'pasaporte', PEP = 'pep', PPT = 'ppt' }
+
 export class CreatePatientRequestDto {
+  @ApiProperty({ enum: PatientIdentificationType, example: PatientIdentificationType.CEDULA })
+  @IsNotEmpty()
+  @IsString()
+  identificationType: PatientIdentificationType
+
   @ApiProperty({
-    description: 'The identification of the patient',
+    description: 'The identification number of the patient',
     example: '1234567890'
   })
   @IsNotEmpty({ message: 'Identification  is required' })

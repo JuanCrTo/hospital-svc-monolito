@@ -81,6 +81,9 @@ export class PatientResponseDto {
   @ApiProperty({ format: 'uuid' })
   userId: string
 
+  @ApiProperty({ example: 'cedula', enum: ['cedula', 'tarjeta_identidad', 'registro_civil', 'cedula_extranjeria', 'pasaporte', 'pep', 'ppt'] })
+  identificationType: string
+
   @ApiProperty({ example: '1234567890' })
   identification: string
 

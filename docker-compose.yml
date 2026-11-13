@@ -74,9 +74,26 @@ services:
     networks:
       - hospital
 
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: hospital-b-pgadmin
+    restart: unless-stopped
+    ports:
+      - '8080:80'
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@hospital.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      - postgres
+    networks:
+      - hospital
+
 volumes:
   postgres_data:
   rabbitmq_data:
+  pgadmin_data:
 
 networks:
   hospital:

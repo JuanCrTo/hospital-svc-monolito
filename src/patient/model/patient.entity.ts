@@ -26,12 +26,15 @@ export class PatientEntity {
   @JoinColumn({ name: 'tenant_id' })
   tenant: Tenant
 
-  @Column({ name: 'user_id', type: 'uuid' })
+  @Column({ name: 'user_id', type: 'uuid', nullable: true })
   userId: string
 
   @ManyToOne(() => UserEntity, { nullable: false, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })
   user: UserEntity
+
+  @Column({ name: 'identification_type', type: 'varchar', length: 40 })
+  identificationType: string
 
   @Column({ type: 'varchar', length: 40 })
   identification: string

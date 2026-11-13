@@ -46,6 +46,7 @@ export function mapPatientToDto(patient: Partial<PatientEntity>): PatientRespons
   return {
     id: patient.id,
     userId: patient.userId,
+    identificationType: patient.identificationType,
     identification: patient.identification,
     firstname: patient.firstname,
     middlename: patient.middlename,
