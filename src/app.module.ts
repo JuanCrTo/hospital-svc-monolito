@@ -49,7 +49,7 @@ import { HospitalizationModule } from './hospitalization/hospitalization.module'
     AuthModule,
     EmailModule,
     PdfModule,
-    RabbitMQModule
+    RabbitMQModule,
   ],
   controllers: [AppController],
   providers: [AppService]
