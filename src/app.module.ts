@@ -31,6 +31,7 @@ import { PortalClinicalHistoryModule } from './portal/clinical-history/portal-cl
 import { ClinicalBackgroundModule } from './clinical-background/clinical-background.module'
 import { AllergyModule } from './allergy/allergy.module'
 import { ReferralModule } from './referral/referral.module'
+import { EmergencyCareModule } from './emergency-care/emergency-care.module'
 import { EmployeeModule } from './employee/employee.module'
 import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
@@ -62,6 +63,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     ClinicalBackgroundModule,
     AllergyModule,
     ReferralModule,
+    EmergencyCareModule,
     EmployeeModule,
     PayerModule,
     AgreementModule,
