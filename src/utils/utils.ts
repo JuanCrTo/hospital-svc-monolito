@@ -1,5 +1,6 @@
 import * as bcrypt from 'bcrypt';
 import axios from 'axios';
+import { calculateAge as calculateAgeAt } from './birth-date.util';
 
 export const hashPassword = async (password: string): Promise<string> => {
   const salt = await bcrypt.genSalt(10);
@@ -13,20 +14,9 @@ export const comparePassword = async (
   return await bcrypt.compare(password, hash);
 };
 
+/** Edad en años cumplidos según el día local del hospital (ver birth-date.util). */
 export function calculateAge(birth: string): number {
-  const birthDate = new Date(birth);
-  const today = new Date();
-
-  let age = today.getFullYear() - birthDate.getFullYear();
-  const hasHadBirthday =
-    today.getMonth() > birthDate.getMonth() ||
-    (today.getMonth() === birthDate.getMonth() && today.getDate() >= birthDate.getDate());
-
-  if (!hasHadBirthday) {
-    age--;
-  }
-
-  return age;
+  return calculateAgeAt(birth, new Date());
 }
 
 export function calculateClinicalAge(birth: string): string {
