@@ -15,6 +15,7 @@ import { ConfigModule } from '@nestjs/config'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { TypeOrmConfigService } from './typeorm-config/typeorm-config.service'
 import { EmailModule } from './email/email.module'
+import { MailgunWebhookModule } from './email/webhooks/mailgun-webhook.module'
 import { PdfModule } from './pdf/pdf.module'
 import { RabbitMQModule } from './rabbitmq/rabbitmq.module'
 import { LoggerModule } from './common/logging/logger.module'
@@ -50,6 +51,7 @@ import { EmployeeModule } from './employee/employee.module'
     MedicineModule,
     AuthModule,
     EmailModule,
+    MailgunWebhookModule,
     PdfModule,
     RabbitMQModule,
   ],

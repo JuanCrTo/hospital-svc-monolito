@@ -268,6 +268,15 @@ npm run migration:revert
 npm run migration:show
 ```
 
+#### Sincronizar roles tras una migración que agrega permisos
+Las migraciones crean los permisos, pero los hospitales ya existentes no los reciben en sus roles hasta sincronizarlos con las plantillas:
+```bash
+npm run iam:sync-roles -- --all --dry-run   # muestra qué cambiaría, sin escribir
+npm run iam:sync-roles -- --all             # aplica a los hospitales activos con plantillas instaladas
+npm run iam:sync-roles -- <tenantId>        # solo ese hospital (también instala las plantillas que falten)
+```
+Solo toca lo que difiere (los roles al día no se modifican ni cierran sesiones), completa `tenant_admin`, respeta RLS y separación de funciones y deja el cambio en la auditoría. Los roles estándar quedan con exactamente los permisos de su plantilla; quienes los tengan deberán iniciar sesión de nuevo. Haz un respaldo antes en producción.
+
 > ⚠️ Las migraciones modifican la base de datos. Revísalas antes de ejecutarlas.
 
 ### 6. 🚦 Levantar el servidor en modo desarrollo
