@@ -35,6 +35,7 @@ import { EmergencyCareModule } from './emergency-care/emergency-care.module'
 import { ProcedureModule } from './procedure/procedure.module'
 import { PatientFollowUpModule } from './patient-follow-up/patient-follow-up.module'
 import { EmployeeModule } from './employee/employee.module'
+import { PayrollModule } from './payroll/payroll.module'
 import { LabModule } from './lab/lab.module'
 import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
@@ -75,6 +76,7 @@ import { ShiftModule } from './shift/shift.module'
     ProcedureModule,
     PatientFollowUpModule,
     EmployeeModule,
+    PayrollModule,
     ShiftModule,
     LabModule,
     PayerModule,
