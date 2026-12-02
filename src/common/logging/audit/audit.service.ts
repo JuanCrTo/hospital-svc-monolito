@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { DataSource, EntityManager, Repository } from 'typeorm'
 import { getLogContext } from '../log-context.storage'
 import { AuditAction, AuditLog } from './audit-log.entity'
 
@@ -21,13 +21,40 @@ export interface AuditRecord {
 export class AuditService {
   constructor(
     @InjectRepository(AuditLog)
-    private readonly auditLogRepository: Repository<AuditLog>
+    private readonly auditLogRepository: Repository<AuditLog>,
+    private readonly dataSource: DataSource
   ) {}
 
-  async record(entry: AuditRecord): Promise<void> {
-    const context = getLogContext()
+  /**
+   * Ejecuta un cambio y su auditoría en UNA transacción: si falla la escritura del registro,
+   * el cambio se revierte (no hay cambios sin rastro). `entry` recibe el resultado de `work`.
+   * Si `manager` ya es una transacción abierta, se reutiliza en lugar de abrir otra.
+   */
+  async audited<T>(
+    work: (manager: EntityManager) => Promise<T>,
+    entry: (result: T) => AuditRecord | AuditRecord[] | null,
+    manager?: EntityManager
+  ): Promise<T> {
+    const run = async (transaction: EntityManager): Promise<T> => {
+      const result = await work(transaction)
+      const entries = entry(result)
+      for (const item of Array.isArray(entries) ? entries : entries ? [entries] : []) {
+        await this.record(item, transaction)
+      }
+      return result
+    }
+    return manager?.queryRunner?.isTransactionActive ? run(manager) : this.dataSource.transaction(run)
+  }
 
-    await this.auditLogRepository.insert({
+  /**
+   * Registra un evento de auditoría. Si se pasa `manager`, el registro forma parte de la misma
+   * transacción que el cambio auditado: o se guardan ambos o ninguno.
+   */
+  async record(entry: AuditRecord, manager?: EntityManager): Promise<void> {
+    const context = getLogContext()
+    const repository = manager ? manager.getRepository(AuditLog) : this.auditLogRepository
+
+    await repository.insert({
       action: entry.action,
       resourceType: entry.resourceType,
       resourceId: entry.resourceId ?? null,

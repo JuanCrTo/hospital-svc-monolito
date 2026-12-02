@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core'
+import { NestExpressApplication } from '@nestjs/platform-express'
 import { AppModule } from './app.module'
 import { ConfigService } from '@nestjs/config'
 import { ValidationPipe, VersioningType } from '@nestjs/common'
@@ -7,7 +8,11 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor'
 import { AllExceptionsFilter } from './common/exception/exception.filter'
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule)
+  const app = await NestFactory.create<NestExpressApplication>(AppModule)
+  // X-Forwarded-For solo se acepta detrás de un proxy declarado (TRUST_PROXY=1, 'loopback', una IP/CIDR...).
+  // Sin esto, cualquier cliente podría falsificar la IP de los logs de auditoría y del límite de intentos.
+  const trustProxy = process.env.TRUST_PROXY?.trim()
+  if (trustProxy) app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy)
   const configService = app.get(ConfigService)
 
   app.setGlobalPrefix('api')

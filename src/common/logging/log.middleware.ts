@@ -10,11 +10,8 @@ const resolveRequestId = (header: string | string[] | undefined): string => {
   return candidate && UUID_PATTERN.test(candidate) ? candidate : randomUUID()
 }
 
-const resolveIp = (request: Request): string | null => {
-  const forwarded = request.headers['x-forwarded-for']
-  const forwardedIp = Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0]
-  return forwardedIp?.trim() || request.ip || request.socket?.remoteAddress || null
-}
+/** request.ip ya respeta `trust proxy`: X-Forwarded-For solo cuenta si hay un proxy de confianza configurado. */
+export const resolveIp = (request: Request): string | null => request.ip || request.socket?.remoteAddress || null
 
 @Injectable()
 export class LogMiddleware implements NestMiddleware {
