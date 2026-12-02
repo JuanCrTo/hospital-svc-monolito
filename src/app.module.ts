@@ -19,6 +19,7 @@ import { MailgunWebhookModule } from './email/webhooks/mailgun-webhook.module'
 import { PdfModule } from './pdf/pdf.module'
 import { RabbitMQModule } from './rabbitmq/rabbitmq.module'
 import { PortalSectionsModule } from './portal-sections/portal-sections.module'
+import { MedicationRequestModule } from './medication-request/medication-request.module'
 import { LoggerModule } from './common/logging/logger.module'
 import { HealthModule } from './health/health.module'
 import { IamModule } from './iam/iam.module'
@@ -112,6 +113,7 @@ import { ShiftModule } from './shift/shift.module'
     PdfModule,
     RabbitMQModule,
     PortalSectionsModule,
+    MedicationRequestModule
   ],
   controllers: [AppController],
   providers: [AppService]
