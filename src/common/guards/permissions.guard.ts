@@ -26,12 +26,30 @@ export class PermissionsGuard implements CanActivate {
 
     const authenticatedOnly = this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_ONLY_KEY, [ctx.getHandler(), ctx.getClass()])
     if (authenticatedOnly) {
+      // Revalida el contexto del token: si la membresía, el hospital o la sede ya no son válidos,
+      // la petición continúa sin contexto de hospital (p. ej. para poder cambiar de contexto).
+      let tenantId: string | null = token.tenantId ?? null
+      let facilityId: string | null = token.facilityId ?? null
+      let permissionsVersion: number | null = token.permissionsVersion ?? null
+      if (tenantId) {
+        const resolved = await this.accessService.resolve(token.userId, tenantId, facilityId)
+        if (!resolved || (token.permissionsVersion !== undefined && token.permissionsVersion !== resolved.membership.permissionsVersion)) {
+          tenantId = null
+          facilityId = null
+          permissionsVersion = null
+        }
+      }
       request.auth = {
         userId: token.userId,
-        tenantId: token.tenantId ?? null,
-        facilityId: token.facilityId ?? null,
-        permissionsVersion: token.permissionsVersion ?? null,
+        tenantId,
+        facilityId,
+        permissionsVersion,
         isPlatformAdmin: token.isPlatformAdmin === true
+      }
+      const logContext = getLogContext()
+      if (logContext) {
+        logContext.tenantId = tenantId
+        logContext.facilityId = facilityId
       }
       return true
     }
@@ -73,7 +91,8 @@ export class PermissionsGuard implements CanActivate {
       logContext.actorUserId = authContext.userId
       logContext.tenantId = authContext.tenantId
       logContext.facilityId = authContext.facilityId
-      logContext.isPlatformAdmin = authContext.isPlatformAdmin
+      // Rutas de hospital: nunca se eleva la RLS a plataforma, aunque el usuario lo sea.
+      logContext.isPlatformAdmin = false
     }
 
     return true
