@@ -1,0 +1,52 @@
+# SonarQube Community local. Memoria total objetivo: <= 2,3 GB (servidor) + 256 MB (BD).
+name: his-sonar
+services:
+  sonarqube-db:
+    image: postgres:16-alpine
+    container_name: his-sonarqube-db
+    mem_limit: 256m
+    environment:
+      POSTGRES_USER: sonar
+      POSTGRES_PASSWORD: ${SONAR_DB_PASSWORD:-sonar_local_only}
+      POSTGRES_DB: sonarqube
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+    volumes:
+      - his_sonarqube_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonar -d sonarqube"]
+      interval: 10s
+      retries: 10
+    networks: [sonar-net]
+
+  sonarqube:
+    image: sonarqube:community
+    container_name: his-sonarqube
+    depends_on:
+      sonarqube-db:
+        condition: service_healthy
+    mem_limit: 2300m
+    memswap_limit: 2300m
+    ports:
+      - "9000:9000"
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://sonarqube-db:5432/sonarqube
+      SONAR_JDBC_USERNAME: sonar
+      SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD:-sonar_local_only}
+      SONAR_WEB_JAVAOPTS: "-Xms256m -Xmx384m"
+      SONAR_CE_JAVAOPTS: "-Xms256m -Xmx640m"
+      SONAR_SEARCH_JAVAOPTS: "-Xms384m -Xmx384m -Dnode.store.allow_mmap=false"
+      SONAR_TELEMETRY_ENABLE: "false"
+    volumes:
+      - his_sonarqube_data:/opt/sonarqube/data
+      - his_sonarqube_extensions:/opt/sonarqube/extensions
+      - his_sonarqube_logs:/opt/sonarqube/logs
+    networks: [sonar-net]
+
+volumes:
+  his_sonarqube_db:
+  his_sonarqube_data:
+  his_sonarqube_extensions:
+  his_sonarqube_logs:
+
+networks:
+  sonar-net:

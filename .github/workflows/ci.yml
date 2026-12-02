@@ -1,31 +1,128 @@
-name: CI
+name: CI backend
 
 on:
   push:
-    branches:
-      - main
-      - 'feat/**'
-      - 'fix/**'
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "20" # igual que el Dockerfile (node:20-bookworm-slim)
 
 jobs:
-  build-and-lint:
+  quality:
+    name: Calidad (tsc + eslint)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - run: npm ci
+      - name: Tipos (tsc)
+        run: npx tsc --noEmit -p tsconfig.json
+      # ESLint hoy tiene ~416 errores de formato (prettier) heredados; no bloquea hasta limpiarlos.
+      # Cuando `npx eslint` salga en 0, quitar continue-on-error.
+      - name: ESLint (sin --fix)
+        continue-on-error: true
+        run: npx eslint "{src,apps,libs,test}/**/*.ts"
 
-      - name: Install dependencies
-        run: npm ci
+  unit:
+    name: Unitarias + cobertura (Jest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Jest con cobertura
+        run: npm run test:cov
+      - name: Subir cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: warn
+          retention-days: 14
 
-      - name: Build
-        run: npm run build
+  integration:
+    name: Integración (grupo ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # Decisión: se excluyen malware-scan, malware-security-event y malware-event-throttle
+      # porque necesitan un ClamAV propio (imagen ~1 GB, minutos para cargar firmas).
+      # Se corren a mano (ver test/integrity/README.md) o en un job aparte futuro.
+      - name: Elegir specs del grupo
+        id: specs
+        run: |
+          set -euo pipefail
+          all=$(cd test/integrity/specs && ls *.e2e.mjs | sed 's/\.e2e\.mjs$//' \
+            | grep -v -E '^(malware-scan|malware-security-event|malware-event-throttle)$' | sort)
+          mine=$(echo "$all" | awk -v n=4 -v k=${{ matrix.shard }} '(NR-1)%n==k-1')
+          echo "Specs del grupo:"; echo "$mine"
+          echo "list=$(echo "$mine" | tr "\n" " ")" >> "$GITHUB_OUTPUT"
+      - name: Correr integración (Postgres + RabbitMQ en Docker)
+        run: bash test/integrity/run.sh ${{ steps.specs.outputs.list }}
+      - name: Subir salidas si falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-output-${{ matrix.shard }}
+          path: test/integrity/.output/
+          retention-days: 14
 
-      - name: Lint
-        run: npm run lint
+  sonar:
+    name: SonarQube (opcional)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: unit
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+    steps:
+      - name: Revisar secretos
+        id: gate
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "Sin SONAR_TOKEN/SONAR_HOST_URL: se omite."; fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          name: coverage
+          path: coverage
+      - uses: SonarSource/sonarqube-scan-action@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          args: >
+            -Dsonar.projectKey=hospital-b
+            -Dsonar.sources=src
+            -Dsonar.tests=test
+            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+            -Dsonar.exclusions=**/migrations/**,**/node_modules/**,dist/**
