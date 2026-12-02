@@ -147,6 +147,12 @@ hospital-api/
 - Emails de bienvenida y recuperación de contraseña automatizadas.
 - RabbitMQ gestiona las colas de envío asíncrono.
 
+## 🗂️ Archivos (Cloudinary)
+
+Adjuntos clínicos y documentos del paciente se suben como **privados** (`type: private`) y la API los descarga con URL firmadas y los entrega al usuario: el cliente nunca recibe una URL del CDN.
+Configura `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` y `CLOUDINARY_API_SECRET` (Cloudinary → Settings → API Keys). Sin ellas, la subida de adjuntos responde que el almacenamiento no está configurado.
+Los PDF (historia clínica, facturas) se generan al vuelo y no se guardan en Cloudinary.
+
 ---
 
 ## 🧾 Documentación Swagger

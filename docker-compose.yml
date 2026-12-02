@@ -22,6 +22,12 @@ services:
       DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:-hospital}
       DB_NAME: ${DB_NAME:-hospital}
       DB_SSL: 'false'
+      # Antimalware: cada subida pasa por clamd (INSTREAM TCP) antes del almacenamiento; caído → 503 (fail-closed).
+      MALWARE_SCAN_DRIVER: ${MALWARE_SCAN_DRIVER:-clamav}
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: 3310
+      CLAMAV_TIMEOUT_MS: ${CLAMAV_TIMEOUT_MS:-30000}
+      MALWARE_SCAN_FAIL_OPEN: ${MALWARE_SCAN_FAIL_OPEN:-false}
     volumes:
       - .:/usr/src/app
       - /usr/src/app/node_modules
@@ -29,6 +35,8 @@ services:
       postgres:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      clamav:
         condition: service_healthy
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://localhost:4000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -76,6 +84,28 @@ services:
     networks:
       - hospital
 
+  # Antivirus (clamd + freshclam). Necesita ≈1–1,5 GB de RAM con las firmas cargadas; el primer arranque descarga
+  # las firmas (varios minutos), por eso el start_period largo. Sin puerto publicado: solo la API lo usa por la red interna.
+  clamav:
+    image: clamav/clamav:stable
+    container_name: hospital-b-clamav
+    restart: unless-stopped
+    environment:
+      # La imagen oficial vuelca CLAMD_CONF_<Opción> en clamd.conf. StreamMaxLength ≥ tope de subida (25 MB) + margen;
+      # si el flujo lo supera, clamd corta la conexión y la API responde 503 (no acepta sin analizar).
+      CLAMD_CONF_StreamMaxLength: 30M
+    volumes:
+      - clamav_db:/var/lib/clamav
+    healthcheck:
+      test: ['CMD', 'clamdcheck.sh']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+    mem_limit: 1536m
+    networks:
+      - hospital
+
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: hospital-b-pgadmin
@@ -96,6 +126,7 @@ volumes:
   postgres_data:
   rabbitmq_data:
   pgadmin_data:
+  clamav_db:
 
 networks:
   hospital:
