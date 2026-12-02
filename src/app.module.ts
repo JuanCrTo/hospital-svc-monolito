@@ -25,6 +25,7 @@ import { IamModule } from './iam/iam.module'
 import { RlsModule } from './common/rls/rls.module'
 import { PharmacyModule } from './pharmacy/pharmacy.module'
 import { HospitalizationModule } from './hospitalization/hospitalization.module'
+import { AllergyModule } from './allergy/allergy.module'
 import { EmployeeModule } from './employee/employee.module'
 import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
@@ -50,6 +51,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     OrderModule,
     PharmacyModule,
     HospitalizationModule,
+    AllergyModule,
     EmployeeModule,
     PayerModule,
     AgreementModule,
