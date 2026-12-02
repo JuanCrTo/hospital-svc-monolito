@@ -144,8 +144,21 @@ hospital-api/
 
 ## 📬 Mailgun + RabbitMQ
 
-- Emails de bienvenida y recuperación de contraseña automatizadas.
-- RabbitMQ gestiona las colas de envío asíncrono.
+- Emails de bienvenida, invitación y recuperación de contraseña automatizadas.
+- RabbitMQ gestiona las colas de envío asíncrono; el consumidor usa el cliente oficial `mailgun.js`.
+
+Configuración (`.env`):
+
+| Variable | Valor |
+|---|---|
+| `MAILGUN_API_KEY` | API key privada de Mailgun (Settings → API Keys) |
+| `MAILGUN_DOMAIN` | Dominio de envío verificado, p. ej. `mg.tudominio.com` |
+| `MAILGUN_URL` | `https://api.mailgun.net` (EE. UU., por defecto) o `https://api.eu.mailgun.net` (UE) |
+| `MAIL_FROM` | Opcional. Por defecto `HospitalYellow <no-reply@MAILGUN_DOMAIN>`; debe ser del dominio de Mailgun para no caer en spam |
+| `MAIL_REPLY_TO` | Opcional. Dirección que recibe las respuestas (`Reply-To`), p. ej. tu correo o el de soporte |
+
+En Mailgun deben existir las plantillas `forgot-password` (variable `resetLink`), `welcome` (`firstname`) e `invitation` (`inviteLink`).
+Sin `MAILGUN_API_KEY` o `MAILGUN_DOMAIN` el consumidor queda deshabilitado y la API sigue funcionando.
 
 ## 🗂️ Archivos (Cloudinary)
 

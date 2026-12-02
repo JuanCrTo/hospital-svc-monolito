@@ -5,10 +5,13 @@ import { HttpModule } from '@nestjs/axios'
 import { PatientModule } from 'src/patient/patient.module'
 import { UserModule } from 'src/user/user.module'
 import { EmailConsumer } from './email.consumer'
+import { TypeOrmModule } from '@nestjs/typeorm'
+import { UserInvitation } from 'src/iam/model/user-invitation.entity'
 import { RabbitMQModule } from 'src/rabbitmq/rabbitmq.module'
+import { Employee } from 'src/employee/model/employee.entity'
 
 @Module({
-  imports: [ConfigModule, HttpModule, PatientModule, RabbitMQModule, forwardRef(() => UserModule)],
+  imports: [TypeOrmModule.forFeature([UserInvitation, Employee]), ConfigModule, HttpModule, PatientModule, RabbitMQModule, forwardRef(() => UserModule)],
   providers: [EmailService, EmailConsumer],
   exports: [EmailService]
 })
