@@ -42,6 +42,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module'
 import { PurchasingModule } from './purchasing/purchasing.module'
 import { ReportsModule } from './reports/reports.module'
 import { IndicatorsModule } from './indicators/indicators.module'
+import { AdminDashboardModule } from './admin-dashboard/admin-dashboard.module'
 import { EquipmentModule } from './equipment/equipment.module'
 import { ServiceConfigModule } from './service-config/service-config.module'
 import { SupplierModule } from './supplier/supplier.module'
@@ -94,6 +95,7 @@ import { ShiftModule } from './shift/shift.module'
     PurchasingModule,
     ReportsModule,
     IndicatorsModule,
+    AdminDashboardModule,
     EquipmentModule,
     ServiceConfigModule,
     SupplierModule,
