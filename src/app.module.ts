@@ -43,6 +43,7 @@ import { ClaimsAuditModule } from './claims-audit/claims-audit.module'
 import { AuditTrailModule } from './audit-trail/audit-trail.module'
 import { PatientEmailModule } from './patient-email/patient-email.module'
 import { CareAccessModule } from './care-access/care-access.module'
+import { ShiftModule } from './shift/shift.module'
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     ProcedureModule,
     PatientFollowUpModule,
     EmployeeModule,
+    ShiftModule,
     LabModule,
     PayerModule,
     AgreementModule,
