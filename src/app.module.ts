@@ -40,6 +40,7 @@ import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
 import { ReceivableModule } from './receivable/receivable.module'
 import { ClaimsAuditModule } from './claims-audit/claims-audit.module'
+import { AuditTrailModule } from './audit-trail/audit-trail.module'
 import { PatientEmailModule } from './patient-email/patient-email.module'
 import { CareAccessModule } from './care-access/care-access.module'
 
@@ -78,6 +79,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     AgreementModule,
     ReceivableModule,
     ClaimsAuditModule,
+    AuditTrailModule,
     PatientEmailModule,
     CareAccessModule,
     MedicalRecordModule,
