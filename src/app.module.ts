@@ -38,6 +38,7 @@ import { EmployeeModule } from './employee/employee.module'
 import { PayrollModule } from './payroll/payroll.module'
 import { RoomModule } from './room/room.module'
 import { EquipmentModule } from './equipment/equipment.module'
+import { SupplierModule } from './supplier/supplier.module'
 import { LabModule } from './lab/lab.module'
 import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
@@ -82,6 +83,7 @@ import { ShiftModule } from './shift/shift.module'
     ShiftModule,
     RoomModule,
     EquipmentModule,
+    SupplierModule,
     LabModule,
     PayerModule,
     AgreementModule,
