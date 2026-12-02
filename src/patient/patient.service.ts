@@ -1,8 +1,8 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { EntityManager, Repository } from 'typeorm'
 import { addLocationToHistory, getCoordinatesFromLocation } from 'src/utils/utils'
-import { AuditService } from 'src/common/logging/audit/audit.service'
+import { AuditRecord, AuditService } from 'src/common/logging/audit/audit.service'
 import { Membership } from 'src/iam/model/membership.entity'
 import { UserEntity } from 'src/user/model/user.entity'
 import { CreatePatientRequestDto } from './dto/request/create-patient-request.dto'
@@ -38,101 +38,122 @@ export class PatientService {
   ) {}
 
   async create(dto: CreatePatientRequestDto, tenantId: string, userId: string): Promise<PatientResponseDto> {
-    const patientId = await this.persist(dto, tenantId, userId)
-    await this.auditService.record({
+    const patientId = await this.persist(dto, tenantId, userId, id => ({
       action: 'CREATE',
       resourceType: 'patient',
-      resourceId: patientId,
+      resourceId: id,
       tenantId,
       afterSummary: { userId, identification: dto.identification }
-    })
+    }))
     return this.findById(patientId, tenantId)
   }
 
   async register(dto: RegisterPatientRequestDto, tenantId: string): Promise<PatientResponseDto> {
-    const patientId = await this.persist(dto, tenantId, undefined)
-    await this.auditService.record({
+    const patientId = await this.persist(dto, tenantId, undefined, id => ({
       action: 'CREATE',
       resourceType: 'patient',
-      resourceId: patientId,
+      resourceId: id,
       tenantId,
       afterSummary: { identificationType: dto.identificationType, identification: dto.identification }
-    })
+    }))
     return this.findById(patientId, tenantId)
   }
 
-  private async persist(dto: CreatePatientRequestDto, tenantId: string, userId: string): Promise<string> {
-    const { latitude, longitude } = await this.resolveCoordinates(dto.location)
+  private async persist(dto: CreatePatientRequestDto, tenantId: string, userId: string, audit: (patientId: string) => AuditRecord): Promise<string> {
+    const coordinates = await this.resolveCoordinates(dto.location)
 
     try {
-      return await this.patientRepository.manager.transaction(async manager => {
-        const patient = await manager.getRepository(PatientEntity).save(
-          manager.getRepository(PatientEntity).create({
-            tenantId,
-            userId,
-            identificationType: dto.identificationType,
-            identification: dto.identification,
-            firstname: dto.firstname,
-            middlename: dto.middlename,
-            lastname: dto.lastname,
-            secondlastname: dto.secondlastname,
-            birthDate: dto.birth,
-            location: dto.location,
-            latitude,
-            longitude
-          })
-        )
-
-        if (dto.identifiers?.length) {
-          await manager.getRepository(PatientIdentifier).save(
-            dto.identifiers.map(identifier =>
-              manager.getRepository(PatientIdentifier).create({
-                tenantId,
-                patientId: patient.id,
-                type: identifier.type,
-                value: identifier.value
-              })
-            )
-          )
-        }
-
-        if (dto.contacts?.length) {
-          await manager.getRepository(PatientContact).save(
-            dto.contacts.map(contact =>
-              manager.getRepository(PatientContact).create({
-                tenantId,
-                patientId: patient.id,
-                type: contact.type,
-                value: contact.value,
-                isPrimary: contact.isPrimary ?? false
-              })
-            )
-          )
-        }
-
-        if (dto.insuranceCoverages?.length) {
-          await manager.getRepository(InsuranceCoverage).save(
-            dto.insuranceCoverages.map(coverage =>
-              manager.getRepository(InsuranceCoverage).create({
-                tenantId,
-                patientId: patient.id,
-                providerName: coverage.providerName,
-                policyNumber: coverage.policyNumber,
-                planName: coverage.planName ?? null,
-                validFrom: coverage.validFrom,
-                validTo: coverage.validTo ?? null,
-                isActive: coverage.isActive ?? true
-              })
-            )
-          )
-        }
-
-        return patient.id
-      })
+      return await this.auditService.audited(manager => this.insertPatient(manager, dto, tenantId, userId, coordinates), audit)
     } catch (error) {
       if (this.isUniqueViolation(error)) throw new ConflictException('Patient identification or related data already exists in this tenant')
       throw error
     }
+  }
+
+  /**
+   * Crea el paciente (con identificadores, contactos y coberturas) dentro de una transacción
+   * abierta por el llamador. Usado por el autorregistro del portal para que usuario, membresía
+   * y paciente se creen de forma atómica.
+   */
+  async createInTransaction(manager: EntityManager, dto: CreatePatientRequestDto, tenantId: string, userId: string | undefined): Promise<string> {
+    const coordinates = await this.resolveCoordinates(dto.location)
+    try {
+      return await this.insertPatient(manager, dto, tenantId, userId, coordinates)
+    } catch (error) {
+      if (this.isUniqueViolation(error)) throw new ConflictException('Patient identification or related data already exists in this tenant')
+      throw error
+    }
+  }
+
+  private async insertPatient(
+    manager: EntityManager,
+    dto: CreatePatientRequestDto,
+    tenantId: string,
+    userId: string | undefined,
+    { latitude, longitude }: { latitude: number | null; longitude: number | null }
+  ): Promise<string> {
+    const patient = await manager.getRepository(PatientEntity).save(
+      manager.getRepository(PatientEntity).create({
+        tenantId,
+        userId,
+        identificationType: dto.identificationType,
+        identification: dto.identification,
+        firstname: dto.firstname,
+        middlename: dto.middlename,
+        lastname: dto.lastname,
+        secondlastname: dto.secondlastname,
+        birthDate: dto.birth,
+        location: dto.location,
+        latitude,
+        longitude
+      })
+    )
+
+    if (dto.identifiers?.length) {
+      await manager.getRepository(PatientIdentifier).save(
+        dto.identifiers.map(identifier =>
+          manager.getRepository(PatientIdentifier).create({
+            tenantId,
+            patientId: patient.id,
+            type: identifier.type,
+            value: identifier.value
+          })
+        )
+      )
+    }
+
+    if (dto.contacts?.length) {
+      await manager.getRepository(PatientContact).save(
+        dto.contacts.map(contact =>
+          manager.getRepository(PatientContact).create({
+            tenantId,
+            patientId: patient.id,
+            type: contact.type,
+            value: contact.value,
+            isPrimary: contact.isPrimary ?? false
+          })
+        )
+      )
+    }
+
+    if (dto.insuranceCoverages?.length) {
+      await manager.getRepository(InsuranceCoverage).save(
+        dto.insuranceCoverages.map(coverage =>
+          manager.getRepository(InsuranceCoverage).create({
+            tenantId,
+            patientId: patient.id,
+            providerName: coverage.providerName,
+            policyNumber: coverage.policyNumber,
+            planName: coverage.planName ?? null,
+            validFrom: coverage.validFrom,
+            validTo: coverage.validTo ?? null,
+            isActive: coverage.isActive ?? true
+          })
+        )
+      )
+    }
+
+    return patient.id
   }
 
   async update(id: string, tenantId: string, dto: UpdatePatientRequestDto): Promise<PatientResponseDto> {
@@ -183,15 +204,17 @@ export class PatientService {
     }
 
     try {
-      const saved = await this.patientRepository.save(patient)
-      await this.auditService.record({
-        action: 'UPDATE',
-        resourceType: 'patient',
-        resourceId: saved.id,
-        tenantId,
-        beforeSummary: { identification: beforeIdentification },
-        afterSummary: { identification: saved.identification }
-      })
+      const saved = await this.auditService.audited(
+        manager => manager.withRepository(this.patientRepository).save(patient),
+        saved => ({
+          action: 'UPDATE',
+          resourceType: 'patient',
+          resourceId: saved.id,
+          tenantId,
+          beforeSummary: { identification: beforeIdentification },
+          afterSummary: { identification: saved.identification }
+        })
+      )
       return this.findById(saved.id, tenantId)
     } catch (error) {
       if (this.isUniqueViolation(error)) throw new ConflictException('Patient identification already exists in this tenant')
@@ -246,10 +269,6 @@ export class PatientService {
     })
     if (!patient) throw new NotFoundException('Patient not found')
     return mapPatientToDto(patient)
-  }
-
-  async deleteByUserAndTenant(userId: string, tenantId: string): Promise<void> {
-    await this.patientRepository.delete({ userId, tenantId })
   }
 
   private async resolveCoordinates(location: string): Promise<{ latitude: number | null; longitude: number | null }> {

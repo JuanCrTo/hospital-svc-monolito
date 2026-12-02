@@ -67,6 +67,18 @@ export class InsuranceCoverageResponseDto {
   @ApiProperty({ example: true })
   isActive: boolean
 
+  @ApiProperty({ format: 'uuid', required: false, nullable: true, description: 'Pagador (EPS) vinculado; necesario para facturar a asegurados' })
+  payerId?: string | null
+
+  @ApiProperty({ enum: ['contributivo', 'subsidiado', 'especial', 'voluntario'], required: false, nullable: true })
+  regime?: string | null
+
+  @ApiProperty({ enum: ['cotizante', 'beneficiario', 'adicional'], required: false, nullable: true })
+  affiliateType?: string | null
+
+  @ApiProperty({ required: false, nullable: true, example: 'B', description: 'Rango salarial (A/B/C) o nivel (1/2/3)' })
+  incomeLevel?: string | null
+
   @ApiProperty({ example: '2026-10-24T15:00:00.000Z' })
   createdAt: Date
 

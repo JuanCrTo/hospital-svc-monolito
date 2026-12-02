@@ -5,9 +5,17 @@ import { ArrayMaxSize, IsArray, IsDateString, IsNotEmpty, IsOptional, IsString, 
 import { PatientIdentifierRequestDto } from './patient-identifier-request.dto'
 import { PatientContactRequestDto } from './patient-contact-request.dto'
 import { InsuranceCoverageRequestDto } from './insurance-coverage-request.dto'
-import { IsPastInDate } from 'src/decorators/validation/isPastInDate.decorator'
+import { IsValidBirthDate } from 'src/decorators/validation/isValidBirthDate.decorator'
 
-export enum PatientIdentificationType { CEDULA = 'cedula', TARJETA_IDENTIDAD = 'tarjeta_identidad', REGISTRO_CIVIL = 'registro_civil', CEDULA_EXTRANJERIA = 'cedula_extranjeria', PASAPORTE = 'pasaporte', PEP = 'pep', PPT = 'ppt' }
+export enum PatientIdentificationType {
+  CEDULA = 'cedula',
+  TARJETA_IDENTIDAD = 'tarjeta_identidad',
+  REGISTRO_CIVIL = 'registro_civil',
+  CEDULA_EXTRANJERIA = 'cedula_extranjeria',
+  PASAPORTE = 'pasaporte',
+  PEP = 'pep',
+  PPT = 'ppt'
+}
 
 export class CreatePatientRequestDto {
   @ApiProperty({ enum: PatientIdentificationType, example: PatientIdentificationType.CEDULA })
@@ -66,9 +74,7 @@ export class CreatePatientRequestDto {
   })
   @IsNotEmpty({ message: 'Birth is required' })
   @IsDateString({}, { message: 'Birth must be a valid date' })
-  @IsPastInDate({
-    message: 'Birth must be a date in the past'
-  })
+  @IsValidBirthDate()
   birth: string
 
   @ApiProperty({

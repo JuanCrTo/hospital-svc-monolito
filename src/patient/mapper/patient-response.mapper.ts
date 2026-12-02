@@ -38,6 +38,10 @@ export function mapPatientToDto(patient: Partial<PatientEntity>): PatientRespons
         validFrom: item.validFrom,
         validTo: item.validTo ?? undefined,
         isActive: item.isActive,
+        payerId: item.payerId,
+        regime: item.regime,
+        affiliateType: item.affiliateType,
+        incomeLevel: item.incomeLevel,
         createdAt: item.createdAt,
         updatedAt: item.updatedAt
       }))

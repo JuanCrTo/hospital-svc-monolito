@@ -9,6 +9,7 @@ import { ApiStandardError } from 'src/decorators/swagger/error.decorator'
 import { ApiStandardResponse } from 'src/decorators/swagger/response.decorator'
 import { AuthContext } from 'src/iam/interfaces/auth-context.interface'
 import { PatientResponseDto } from './dto/response/patient-response.dto'
+import { AuditPatientRead } from 'src/care-access/audit-patient-read.decorator'
 
 @Controller('patients')
 export class PatientController {
@@ -29,6 +30,7 @@ export class PatientController {
   @ApiBearerAuth('JWT-auth')
   @Get()
   @RequirePermission('patient:read')
+  @AuditPatientRead({ mode: 'search' })
   @HttpCode(200)
   @ApiOperation({ summary: 'Get all patients or filter by query params' })
   @ApiQuery({ name: 'identification', required: false, description: 'Filter by identification' })
@@ -55,6 +57,7 @@ export class PatientController {
   @ApiBearerAuth('JWT-auth')
   @Get(':id')
   @RequirePermission('patient:read')
+  @AuditPatientRead()
   @HttpCode(200)
   @ApiOperation({ summary: 'Get patient by ID' })
   @ApiStandardResponse(PatientResponseDto, 200)
