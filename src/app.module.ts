@@ -27,6 +27,7 @@ import { PharmacyModule } from './pharmacy/pharmacy.module'
 import { HospitalizationModule } from './hospitalization/hospitalization.module'
 import { PortalModule } from './portal/portal.module'
 import { PortalBookingModule } from './portal/booking/portal-booking.module'
+import { ClinicalBackgroundModule } from './clinical-background/clinical-background.module'
 import { AllergyModule } from './allergy/allergy.module'
 import { EmployeeModule } from './employee/employee.module'
 import { PayerModule } from './payer/payer.module'
@@ -55,6 +56,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     HospitalizationModule,
     PortalModule,
     PortalBookingModule,
+    ClinicalBackgroundModule,
     AllergyModule,
     EmployeeModule,
     PayerModule,
