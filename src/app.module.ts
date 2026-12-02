@@ -23,6 +23,7 @@ import { IamModule } from './iam/iam.module'
 import { RlsModule } from './common/rls/rls.module'
 import { PharmacyModule } from './pharmacy/pharmacy.module'
 import { HospitalizationModule } from './hospitalization/hospitalization.module'
+import { EmployeeModule } from './employee/employee.module'
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { HospitalizationModule } from './hospitalization/hospitalization.module'
     OrderModule,
     PharmacyModule,
     HospitalizationModule,
+    EmployeeModule,
     MedicalRecordModule,
     MedicineModule,
     AuthModule,
