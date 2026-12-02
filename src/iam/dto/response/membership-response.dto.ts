@@ -38,6 +38,13 @@ export class MembershipResponseDto {
   @ApiProperty({ enum: ['active', 'suspended', 'revoked'] })
   status: string
 
+  @ApiProperty({
+    enum: ['active', 'inactive', 'locked'],
+    nullable: true,
+    description: 'Estado de la cuenta: `inactive` = invitación pendiente de activar'
+  })
+  accountStatus?: string | null
+
   @ApiProperty({ example: 1 })
   permissionsVersion: number
 

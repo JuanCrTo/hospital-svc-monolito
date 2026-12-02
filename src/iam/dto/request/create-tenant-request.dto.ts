@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer'
-import { IsEnum, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator'
+import { IsBoolean, IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 
 export const TENANT_STATUSES = ['active', 'inactive', 'suspended'] as const
@@ -48,6 +48,16 @@ export class CreateTenantRequestDto {
   @ValidateNested()
   @Type(() => InitialFacilityRequestDto)
   initialFacility?: InitialFacilityRequestDto
+  @ApiPropertyOptional({ example: 'admin@hospital.co', description: 'Usuario existente que quedará como administrador (rol tenant_admin)' })
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(320)
+  adminEmail?: string
+
+  @ApiPropertyOptional({ example: true, default: true, description: 'Instala los roles estándar por cargo (médico, enfermería, facturación...)' })
+  @IsOptional()
+  @IsBoolean()
+  applyRoleTemplates?: boolean
 }
 
 export class UpdateTenantRequestDto {

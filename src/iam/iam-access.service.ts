@@ -41,10 +41,26 @@ export class IamAccessService {
       const membership = await manager.getRepository(Membership).findOne({ where: { userId, tenantId, status: 'active' } })
       if (!membership) return null
 
+      // El tenant y el usuario deben seguir activos: suspender un hospital o bloquear un usuario corta el acceso de inmediato.
+      const [state] = await manager.query(
+        `SELECT
+           (SELECT "status" FROM "tenants" WHERE "id" = $1) AS tenant_status,
+           (SELECT "status" FROM "users" WHERE "id" = $2) AS user_status`,
+        [tenantId, userId]
+      )
+      if (state?.tenant_status !== 'active' || state?.user_status !== 'active') return null
+
       if (facilityId) {
         const assignment = await manager
           .getRepository(FacilityAssignment)
-          .findOne({ where: { membershipId: membership.id, facilityId, status: 'active' } })
+          .createQueryBuilder('assignment')
+          .innerJoin('assignment.facility', 'facility')
+          .where('assignment.membership_id = :membershipId', { membershipId: membership.id })
+          .andWhere('assignment.facility_id = :facilityId', { facilityId })
+          .andWhere("assignment.status = 'active'")
+          .andWhere("facility.status = 'active'")
+          .andWhere('facility.tenant_id = :tenantId', { tenantId })
+          .getOne()
         if (!assignment) return null
       }
 

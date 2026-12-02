@@ -1,12 +1,9 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common'
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common'
+import { requirePlatformAdmin } from 'src/common/guards/platform-context.util'
 
 @Injectable()
 export class PlatformAdminGuard implements CanActivate {
   canActivate(ctx: ExecutionContext): boolean {
-    const request = ctx.switchToHttp().getRequest()
-    if (request.user?.isPlatformAdmin !== true) {
-      throw new ForbiddenException('Platform administrator access required')
-    }
-    return true
+    return requirePlatformAdmin(ctx)
   }
 }

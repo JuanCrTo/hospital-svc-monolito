@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common'
+import { Body, Controller, Delete, ParseUUIDPipe, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common'
 import { ApiBearerAuth, ApiOperation, ApiQuery } from '@nestjs/swagger'
 import { CurrentUser } from 'src/decorators/request/current-user.decorator'
 import { AuthenticatedOnly } from 'src/decorators/request/authenticated-only.decorator'
@@ -18,6 +18,7 @@ import { UpdateMembershipStatusRequestDto } from './dto/request/update-membershi
 import { UpdateRoleRequestDto } from './dto/request/update-role-request.dto'
 import { DepartmentResponseDto } from './dto/response/department-response.dto'
 import { FacilityResponseDto } from './dto/response/facility-response.dto'
+import { InvitationEmailStatusDto } from './dto/response/invitation-email-status.dto'
 import { InvitationResponseDto } from './dto/response/invitation-response.dto'
 import { MembershipResponseDto } from './dto/response/membership-response.dto'
 import { PermissionResponseDto } from './dto/response/permission-response.dto'
@@ -27,6 +28,7 @@ import { TenantResponseDto } from './dto/response/tenant-response.dto'
 import { IamService } from './iam.service'
 import { AuthContext } from './interfaces/auth-context.interface'
 import { mapTenantToDto } from './mapper/tenant-response.mapper'
+import { ResendInvitationResponseDto } from './dto/response/resend-invitation-response.dto'
 
 @ApiBearerAuth('JWT-auth')
 @Controller('iam')
@@ -208,6 +210,16 @@ export class IamController {
     return this.iamService.getMembership(ctx, id)
   }
 
+  @Get('invitations/:id')
+  @HttpCode(200)
+  @RequirePermission('membership:read')
+  @ApiOperation({ summary: 'Estado del correo de una invitación del hospital activo (pending, sent o failed con su motivo)' })
+  @ApiStandardResponse(InvitationEmailStatusDto, 200)
+  @ApiStandardError()
+  invitationStatus(@CurrentUser() ctx: AuthContext, @Param('id') id: string): Promise<InvitationEmailStatusDto> {
+    return this.iamService.getInvitationEmailStatus(id, ctx)
+  }
+
   @Post('invitations')
   @HttpCode(201)
   @RequirePermission('membership:write')
@@ -216,6 +228,16 @@ export class IamController {
   @ApiStandardError()
   inviteMember(@CurrentUser() ctx: AuthContext, @Body() dto: CreateInvitationRequestDto): Promise<InvitationResponseDto> {
     return this.iamService.inviteMember(ctx, dto)
+  }
+
+  @Post('memberships/:id/resend-invitation')
+  @HttpCode(201)
+  @RequirePermission('membership:write')
+  @ApiOperation({ summary: 'Reenviar la invitación a un empleado que aún no activa su cuenta (revoca la anterior; máx. 1 por minuto)' })
+  @ApiStandardResponse(ResendInvitationResponseDto, 201)
+  @ApiStandardError()
+  resendInvitation(@CurrentUser() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string): Promise<ResendInvitationResponseDto> {
+    return this.iamService.resendInvitation(ctx, id)
   }
 
   @Post('memberships')
@@ -270,5 +292,19 @@ export class IamController {
   @ApiStandardError()
   assignFacility(@CurrentUser() ctx: AuthContext, @Param('id') id: string, @Body() dto: AssignFacilityRequestDto): Promise<MembershipResponseDto> {
     return this.iamService.assignFacility(ctx, id, dto)
+  }
+
+  @Delete('memberships/:id/facilities/:facilityId')
+  @HttpCode(200)
+  @RequirePermission('membership:write')
+  @ApiOperation({ summary: 'Revoke a facility assignment (deactivates it and closes sessions)' })
+  @ApiStandardResponse(MembershipResponseDto, 200)
+  @ApiStandardError()
+  revokeFacility(
+    @CurrentUser() ctx: AuthContext,
+    @Param('id') id: string,
+    @Param('facilityId', ParseUUIDPipe) facilityId: string
+  ): Promise<MembershipResponseDto> {
+    return this.iamService.revokeFacility(ctx, id, facilityId)
   }
 }

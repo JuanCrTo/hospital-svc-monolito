@@ -22,6 +22,11 @@ import { PlatformController } from './platform.controller'
 import { PlatformAdminGuard } from './platform-admin.guard'
 import { IamService } from './iam.service'
 import { RefreshTokenService } from './refresh-token.service'
+import { IamPrivilegeService } from './iam-privilege.service'
+import { TenantAdminService } from './tenant-admin.service'
+import { SeparationOfDutiesService } from './separation-of-duties.service'
+import { RoleTemplateService } from './role-templates/role-template.service'
+import { RoleTemplateController } from './role-templates/role-template.controller'
 
 @Module({
   imports: [
@@ -43,8 +48,18 @@ import { RefreshTokenService } from './refresh-token.service'
     EmailModule,
     LoggerModule
   ],
-  controllers: [IamController, PlatformController],
-  providers: [IamService, IamAccessService, RefreshTokenService, PermissionsGuard, PlatformAdminGuard],
+  controllers: [IamController, PlatformController, RoleTemplateController],
+  providers: [
+    IamService,
+    IamAccessService,
+    IamPrivilegeService,
+    TenantAdminService,
+    SeparationOfDutiesService,
+    RoleTemplateService,
+    RefreshTokenService,
+    PermissionsGuard,
+    PlatformAdminGuard
+  ],
   exports: [IamService, IamAccessService, RefreshTokenService, PermissionsGuard]
 })
 export class IamModule {}
