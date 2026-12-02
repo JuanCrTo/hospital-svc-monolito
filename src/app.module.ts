@@ -41,6 +41,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module'
 import { PurchasingModule } from './purchasing/purchasing.module'
 import { ReportsModule } from './reports/reports.module'
 import { EquipmentModule } from './equipment/equipment.module'
+import { ServiceConfigModule } from './service-config/service-config.module'
 import { SupplierModule } from './supplier/supplier.module'
 import { LabModule } from './lab/lab.module'
 import { PayerModule } from './payer/payer.module'
@@ -89,6 +90,7 @@ import { ShiftModule } from './shift/shift.module'
     PurchasingModule,
     ReportsModule,
     EquipmentModule,
+    ServiceConfigModule,
     SupplierModule,
     LabModule,
     PayerModule,
