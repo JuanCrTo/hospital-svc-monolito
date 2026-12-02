@@ -1,7 +1,9 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common'
+import { RequireCareRelationship } from 'src/care-access/require-care-relationship.decorator'
 import { FileInterceptor } from '@nestjs/platform-express'
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiQuery } from '@nestjs/swagger'
 import { Response } from 'express'
+import { pipeDownload } from 'src/common/storage/utils/file.util'
 import { CurrentUser } from 'src/decorators/request/current-user.decorator'
 import { RequirePermission } from 'src/decorators/request/require-permission.decorator'
 import { ApiStandardError } from 'src/decorators/swagger/error.decorator'
@@ -37,6 +39,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ source: 'query' })
   @Get()
   @HttpCode(200)
   @RequirePermission('order:read')
@@ -64,6 +67,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Get(':id')
   @HttpCode(200)
   @RequirePermission('order:read')
@@ -75,6 +79,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Patch(':id/status')
   @HttpCode(200)
   @RequirePermission('order:write')
@@ -90,6 +95,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Post(':id/lab-results')
   @HttpCode(201)
   @RequirePermission('result:write')
@@ -105,6 +111,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Get(':id/lab-results')
   @HttpCode(200)
   @RequirePermission('result:read')
@@ -116,6 +123,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Post(':id/imaging-studies')
   @HttpCode(201)
   @RequirePermission('result:write')
@@ -131,6 +139,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Get(':id/imaging-studies')
   @HttpCode(200)
   @RequirePermission('result:read')
@@ -142,6 +151,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Post(':id/attachments')
   @HttpCode(201)
   @RequirePermission('attachment:write')
@@ -172,6 +182,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Get(':id/attachments')
   @HttpCode(200)
   @RequirePermission('attachment:read')
@@ -183,6 +194,7 @@ export class OrderController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'order' })
   @Get(':id/attachments/:attachmentId/download')
   @RequirePermission('attachment:read')
   @ApiOperation({ summary: 'Download an attachment through an authenticated private stream' })
@@ -194,8 +206,6 @@ export class OrderController {
     @Res() res: Response
   ): Promise<void> {
     const download = await this.orderService.downloadAttachment(id, attachmentId, ctx.tenantId, ctx.facilityId)
-    res.setHeader('Content-Type', download.mimeType)
-    res.setHeader('Content-Disposition', `attachment; filename="${download.fileName}"`)
-    download.stream.pipe(res)
+    pipeDownload(res, download)
   }
 }

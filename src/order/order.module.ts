@@ -8,13 +8,12 @@ import { ClinicalOrder } from './model/clinical-order.entity'
 import { LabResult } from './model/lab-result.entity'
 import { ImagingStudy } from './model/imaging-study.entity'
 import { Attachment } from './model/attachment.entity'
-import { AttachmentStorageService } from './storage/attachment-storage.service'
-import { CloudinaryAttachmentStorageService } from './storage/cloudinary-attachment-storage.service'
+import { StorageModule } from 'src/common/storage/storage.module'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([ClinicalOrder, LabResult, ImagingStudy, Attachment, Encounter]), LoggerModule],
+  imports: [TypeOrmModule.forFeature([ClinicalOrder, LabResult, ImagingStudy, Attachment, Encounter]), LoggerModule, StorageModule],
   controllers: [OrderController],
-  providers: [OrderService, { provide: AttachmentStorageService, useClass: CloudinaryAttachmentStorageService }],
+  providers: [OrderService],
   exports: [OrderService, TypeOrmModule]
 })
 export class OrderModule {}

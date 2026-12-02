@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
+import type { EntityManager } from 'typeorm'
 import { Readable } from 'stream'
 import { AuditService } from 'src/common/logging/audit/audit.service'
 import { Encounter } from 'src/clinical/model/encounter.entity'
@@ -9,7 +10,8 @@ import { ClinicalOrder, ClinicalOrderPriority, ClinicalOrderStatus, ClinicalOrde
 import { LabResult } from './model/lab-result.entity'
 import { ImagingStudy } from './model/imaging-study.entity'
 import { Attachment } from './model/attachment.entity'
-import { AttachmentStorageService } from './storage/attachment-storage.service'
+import { FileStorageService } from 'src/common/storage/file-storage.service'
+import { assertAllowedFile } from 'src/common/storage/utils/file.util'
 import { CreateOrderRequestDto } from './dto/request/create-order-request.dto'
 import { UpdateOrderStatusRequestDto } from './dto/request/update-order-status-request.dto'
 import { CreateLabResultRequestDto } from './dto/request/create-lab-result-request.dto'
@@ -61,7 +63,7 @@ export class OrderService {
     private readonly attachmentRepository: Repository<Attachment>,
     @InjectRepository(Encounter)
     private readonly encounterRepository: Repository<Encounter>,
-    private readonly storageService: AttachmentStorageService,
+    private readonly storageService: FileStorageService,
     private readonly configService: ConfigService,
     private readonly auditService: AuditService
   ) {}
@@ -85,16 +87,17 @@ export class OrderService {
       clinicalNotes: dto.clinicalNotes ?? null,
       requestedAt: new Date()
     })
-    const saved = await this.orderRepository.save(order)
-
-    await this.auditService.record({
-      action: 'CREATE',
-      resourceType: 'clinical_order',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      afterSummary: { encounterId: saved.encounterId, patientId: saved.patientId, orderType: saved.orderType, code: saved.code }
-    })
+    const saved = await this.auditService.audited(
+      manager => manager.withRepository(this.orderRepository).save(order),
+      saved => ({
+        action: 'CREATE',
+        resourceType: 'clinical_order',
+        resourceId: saved.id,
+        tenantId,
+        facilityId,
+        afterSummary: { encounterId: saved.encounterId, patientId: saved.patientId, orderType: saved.orderType, code: saved.code }
+      })
+    )
     return mapClinicalOrderToDto(saved)
   }
 
@@ -183,16 +186,18 @@ export class OrderService {
       order.cancelReason = dto.reason
     }
 
-    const saved = await this.orderRepository.save(order)
-    await this.auditService.record({
-      action: 'STATE_CHANGE',
-      resourceType: 'clinical_order',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      beforeSummary: { status: previousStatus },
-      afterSummary: { status: saved.status, reason: dto.reason ?? null }
-    })
+    const saved = await this.auditService.audited(
+      manager => manager.withRepository(this.orderRepository).save(order),
+      saved => ({
+        action: 'STATE_CHANGE',
+        resourceType: 'clinical_order',
+        resourceId: saved.id,
+        tenantId,
+        facilityId,
+        beforeSummary: { status: previousStatus },
+        afterSummary: { status: saved.status, reason: dto.reason ?? null }
+      })
+    )
     return mapClinicalOrderToDto(saved)
   }
 
@@ -201,7 +206,8 @@ export class OrderService {
     dto: CreateLabResultRequestDto,
     tenantId: string,
     facilityId: string,
-    actorUserId: string
+    actorUserId: string,
+    manager?: EntityManager
   ): Promise<LabResultResponseDto> {
     this.assertFacility(facilityId)
     const order = await this.getOrderOrFail(orderId, tenantId, facilityId)
@@ -233,17 +239,22 @@ export class OrderService {
       amendsResultId: dto.amendsResultId ?? null,
       amendmentReason: dto.amendmentReason ?? null
     })
-    const saved = await this.labResultRepository.save(result)
-    await this.startOrderIfRequested(order)
-
-    await this.auditService.record({
-      action: 'CREATE',
-      resourceType: 'lab_result',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      afterSummary: { orderId, analyteCode: saved.analyteCode, status: saved.status, amendsResultId: saved.amendsResultId }
-    })
+    const saved = await this.auditService.audited(
+      async transaction => {
+        const created = await transaction.withRepository(this.labResultRepository).save(result)
+        await this.startOrderIfRequested(order, transaction)
+        return created
+      },
+      created => ({
+        action: 'CREATE',
+        resourceType: 'lab_result',
+        resourceId: created.id,
+        tenantId,
+        facilityId,
+        afterSummary: { orderId, analyteCode: created.analyteCode, status: created.status, amendsResultId: created.amendsResultId }
+      }),
+      manager
+    )
     return mapLabResultToDto(saved)
   }
 
@@ -301,17 +312,21 @@ export class OrderService {
       amendsStudyId: dto.amendsStudyId ?? null,
       amendmentReason: dto.amendmentReason ?? null
     })
-    const saved = await this.imagingStudyRepository.save(study)
-    await this.startOrderIfRequested(order)
-
-    await this.auditService.record({
-      action: 'CREATE',
-      resourceType: 'imaging_study',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      afterSummary: { orderId, studyType: saved.studyType, status: saved.status, amendsStudyId: saved.amendsStudyId }
-    })
+    const saved = await this.auditService.audited(
+      async transaction => {
+        const created = await transaction.withRepository(this.imagingStudyRepository).save(study)
+        await this.startOrderIfRequested(order, transaction)
+        return created
+      },
+      created => ({
+        action: 'CREATE',
+        resourceType: 'imaging_study',
+        resourceId: created.id,
+        tenantId,
+        facilityId,
+        afterSummary: { orderId, studyType: created.studyType, status: created.status, amendsStudyId: created.amendsStudyId }
+      })
+    )
     return mapImagingStudyToDto(saved)
   }
 
@@ -363,41 +378,44 @@ export class OrderService {
       throw new BadRequestException('order attachments cannot reference a result or study')
     }
 
-    const stored = await this.storageService.upload({
-      buffer: file.buffer,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      tenantId,
-      facilityId,
-      orderId
-    })
-
-    const attachment = this.attachmentRepository.create({
-      tenantId,
-      facilityId,
-      orderId,
-      labResultId: category === 'lab_result' ? dto.labResultId : null,
-      imagingStudyId: category === 'imaging' ? dto.imagingStudyId : null,
-      category,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      sizeBytes: stored.sizeBytes,
-      checksumSha256: stored.checksumSha256,
-      publicId: stored.publicId,
-      resourceType: stored.resourceType,
-      format: stored.format,
-      uploadedBy: actorUserId
-    })
-    const saved = await this.attachmentRepository.save(attachment)
-
-    await this.auditService.record({
-      action: 'CREATE',
-      resourceType: 'attachment',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      afterSummary: { orderId, category: saved.category, sizeBytes: saved.sizeBytes, checksumSha256: saved.checksumSha256 }
-    })
+    // Misma ruta que antes (`hospital/{hospital}/{sede}/{orden}/{uuid}`): los adjuntos ya guardados siguen descargándose igual.
+    const saved = await this.storageService.storeAndPersist(
+      {
+        buffer: file.buffer,
+        originalName: file.originalname,
+        folder: `hospital/${tenantId}/${facilityId}/${orderId}`,
+        tags: ['clinical-attachment', category]
+      },
+      async stored => {
+        const attachment = this.attachmentRepository.create({
+          tenantId,
+          facilityId,
+          orderId,
+          labResultId: category === 'lab_result' ? dto.labResultId : null,
+          imagingStudyId: category === 'imaging' ? dto.imagingStudyId : null,
+          category,
+          originalName: file.originalname,
+          mimeType: file.mimetype,
+          sizeBytes: stored.sizeBytes,
+          checksumSha256: stored.checksumSha256,
+          publicId: stored.publicId,
+          resourceType: stored.resourceType,
+          format: stored.format,
+          uploadedBy: actorUserId
+        })
+        return this.auditService.audited(
+          manager => manager.withRepository(this.attachmentRepository).save(attachment),
+          saved => ({
+            action: 'CREATE',
+            resourceType: 'attachment',
+            resourceId: saved.id,
+            tenantId,
+            facilityId,
+            afterSummary: { orderId, category: saved.category, sizeBytes: saved.sizeBytes, checksumSha256: saved.checksumSha256 }
+          })
+        )
+      }
+    )
     return mapAttachmentToDto(saved)
   }
 
@@ -442,20 +460,23 @@ export class OrderService {
     }
   }
 
-  private async startOrderIfRequested(order: ClinicalOrder): Promise<void> {
+  private async startOrderIfRequested(order: ClinicalOrder, transaction?: EntityManager): Promise<void> {
     if (order.status !== 'requested') return
     order.status = 'in_progress'
     order.startedAt = new Date()
-    await this.orderRepository.save(order)
-    await this.auditService.record({
-      action: 'STATE_CHANGE',
-      resourceType: 'clinical_order',
-      resourceId: order.id,
-      tenantId: order.tenantId,
-      facilityId: order.facilityId,
-      beforeSummary: { status: 'requested' },
-      afterSummary: { status: 'in_progress' }
-    })
+    await this.auditService.audited(
+      manager => manager.withRepository(this.orderRepository).save(order),
+      () => ({
+        action: 'STATE_CHANGE',
+        resourceType: 'clinical_order',
+        resourceId: order.id,
+        tenantId: order.tenantId,
+        facilityId: order.facilityId,
+        beforeSummary: { status: 'requested' },
+        afterSummary: { status: 'in_progress' }
+      }),
+      transaction
+    )
   }
 
   private async getOrderOrFail(id: string, tenantId: string, facilityId: string): Promise<ClinicalOrder> {
@@ -471,13 +492,7 @@ export class OrderService {
   }
 
   private assertAllowedFile(file: UploadedFileLike): void {
-    if (!ALLOWED_MIME_TYPES.has(file.mimetype)) {
-      throw new BadRequestException('Unsupported file type')
-    }
-    const maxBytes = this.maxAttachmentBytes()
-    if (file.size > maxBytes) {
-      throw new BadRequestException(`File exceeds the maximum size of ${maxBytes} bytes`)
-    }
+    assertAllowedFile(file, this.maxAttachmentBytes(), ALLOWED_MIME_TYPES)
   }
 
   private maxAttachmentBytes(): number {
