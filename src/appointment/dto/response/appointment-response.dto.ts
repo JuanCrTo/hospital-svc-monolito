@@ -16,6 +16,9 @@ export class AppointmentResponseDto {
   @ApiProperty({ format: 'uuid', nullable: true })
   scheduleId: string | null
 
+  @ApiProperty({ format: 'uuid', nullable: true })
+  roomId: string | null
+
   @ApiProperty()
   startsAt: Date
 

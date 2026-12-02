@@ -8,6 +8,11 @@ export class CreateProviderScheduleRequestDto {
   @IsUUID()
   providerId: string
 
+  @ApiPropertyOptional({ format: 'uuid', description: 'Consultorio de la agenda (opcional)' })
+  @IsOptional()
+  @IsUUID()
+  roomId?: string
+
   @ApiProperty({ example: 1, description: 'Day of week (0=Sunday, 6=Saturday)' })
   @IsInt()
   @Min(0)

@@ -10,6 +10,9 @@ export class ProviderScheduleResponseDto {
   @ApiProperty({ format: 'uuid' })
   providerId: string
 
+  @ApiProperty({ format: 'uuid', nullable: true })
+  roomId: string | null
+
   @ApiProperty({ example: 1 })
   weekday: number
 

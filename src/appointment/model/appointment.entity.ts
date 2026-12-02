@@ -50,6 +50,10 @@ export class Appointment {
   @JoinColumn({ name: 'schedule_id' })
   schedule: ProviderSchedule | null
 
+  /** Consultorio (FK compuesta a la misma sede en BD). Se hereda de la agenda o se indica al reservar. */
+  @Column({ name: 'room_id', type: 'uuid', nullable: true })
+  roomId: string | null
+
   @Column({ name: 'starts_at', type: 'timestamptz' })
   startsAt: Date
 

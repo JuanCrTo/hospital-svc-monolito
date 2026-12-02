@@ -15,16 +15,21 @@ export class CreateAppointmentRequestDto {
   @IsUUID()
   scheduleId?: string
 
+  @ApiPropertyOptional({ format: 'uuid', description: 'Consultorio; si se omite se usa el de la agenda (si lo tiene)' })
+  @IsOptional()
+  @IsUUID()
+  roomId?: string
+
   @ApiProperty({ example: '2026-10-26T13:00:00.000Z' })
   @IsISO8601()
   startsAt: string
 
-  @ApiPropertyOptional({ example: 30, default: 30 })
+  @ApiPropertyOptional({ example: 30, description: 'Múltiplo del cupo de la agenda; por defecto, un cupo' })
   @IsOptional()
   @IsInt()
   @Min(5)
   @Max(240)
-  durationMinutes?: number = 30
+  durationMinutes?: number
 
   @ApiPropertyOptional({ example: 'Control de seguimiento' })
   @IsOptional()

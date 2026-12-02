@@ -34,6 +34,10 @@ export class ProviderSchedule {
   @JoinColumn({ name: 'provider_user_id' })
   provider: UserEntity
 
+  /** Consultorio asignado a la agenda (opcional); dos agendas activas no lo comparten a la misma hora. */
+  @Column({ name: 'room_id', type: 'uuid', nullable: true })
+  roomId: string | null
+
   @Column({ type: 'smallint' })
   weekday: number
 

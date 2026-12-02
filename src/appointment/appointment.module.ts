@@ -7,11 +7,13 @@ import { ProviderSchedule } from './model/provider-schedule.entity'
 import { Membership } from 'src/iam/model/membership.entity'
 import { FacilityAssignment } from 'src/iam/model/facility-assignment.entity'
 import { PatientModule } from 'src/patient/patient.module'
+import { LoggerModule } from 'src/common/logging/logger.module'
+import { ProviderAvailabilityService } from 'src/directory/services/provider-availability.service'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Appointment, ProviderSchedule, Membership, FacilityAssignment]), PatientModule],
+  imports: [TypeOrmModule.forFeature([Appointment, ProviderSchedule, Membership, FacilityAssignment]), PatientModule, LoggerModule],
   controllers: [AppointmentController],
-  providers: [AppointmentService],
+  providers: [AppointmentService, ProviderAvailabilityService],
   exports: [AppointmentService, TypeOrmModule]
 })
 export class AppointmentModule {}
