@@ -38,6 +38,7 @@ import { EmployeeModule } from './employee/employee.module'
 import { LabModule } from './lab/lab.module'
 import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
+import { ReceivableModule } from './receivable/receivable.module'
 import { PatientEmailModule } from './patient-email/patient-email.module'
 import { CareAccessModule } from './care-access/care-access.module'
 
@@ -74,6 +75,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     LabModule,
     PayerModule,
     AgreementModule,
+    ReceivableModule,
     PatientEmailModule,
     CareAccessModule,
     MedicalRecordModule,
