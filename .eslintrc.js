@@ -22,6 +22,8 @@ module.exports = {
     '@typescript-eslint/explicit-module-boundary-types': 'off',
     '@typescript-eslint/no-explicit-any': 'off',
     '@typescript-eslint/no-unused-vars': 'warn',
-    'unused-imports/no-unused-imports': 'warn'
+    'unused-imports/no-unused-imports': 'warn',
+    // Calidad: complejidad ciclomática (umbral 10). Solo aviso para no romper el CI.
+    complexity: ['warn', 10],
   },
 };
