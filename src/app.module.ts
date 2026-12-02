@@ -44,6 +44,7 @@ import { EquipmentModule } from './equipment/equipment.module'
 import { ServiceConfigModule } from './service-config/service-config.module'
 import { SupplierModule } from './supplier/supplier.module'
 import { CatalogModule } from './catalog/catalog.module'
+import { HospitalParametersModule } from './hospital-parameters/hospital-parameters.module'
 import { LabModule } from './lab/lab.module'
 import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
@@ -94,6 +95,7 @@ import { ShiftModule } from './shift/shift.module'
     ServiceConfigModule,
     SupplierModule,
     CatalogModule,
+    HospitalParametersModule,
     LabModule,
     PayerModule,
     AgreementModule,
