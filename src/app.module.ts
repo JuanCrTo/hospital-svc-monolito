@@ -26,6 +26,7 @@ import { RlsModule } from './common/rls/rls.module'
 import { PharmacyModule } from './pharmacy/pharmacy.module'
 import { HospitalizationModule } from './hospitalization/hospitalization.module'
 import { PortalModule } from './portal/portal.module'
+import { PortalBookingModule } from './portal/booking/portal-booking.module'
 import { AllergyModule } from './allergy/allergy.module'
 import { EmployeeModule } from './employee/employee.module'
 import { PayerModule } from './payer/payer.module'
@@ -53,6 +54,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     PharmacyModule,
     HospitalizationModule,
     PortalModule,
+    PortalBookingModule,
     AllergyModule,
     EmployeeModule,
     PayerModule,
