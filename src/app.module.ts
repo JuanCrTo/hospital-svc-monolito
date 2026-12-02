@@ -25,6 +25,7 @@ import { RlsModule } from './common/rls/rls.module'
 import { PharmacyModule } from './pharmacy/pharmacy.module'
 import { HospitalizationModule } from './hospitalization/hospitalization.module'
 import { EmployeeModule } from './employee/employee.module'
+import { PayerModule } from './payer/payer.module'
 import { CareAccessModule } from './care-access/care-access.module'
 
 @Module({
@@ -48,6 +49,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     PharmacyModule,
     HospitalizationModule,
     EmployeeModule,
+    PayerModule,
     CareAccessModule,
     MedicalRecordModule,
     MedicineModule,

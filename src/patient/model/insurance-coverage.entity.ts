@@ -1,6 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique, UpdateDateColumn } from 'typeorm'
 import { Tenant } from '../../tenant/model/tenant.entity'
 import { PatientEntity } from './patient.entity'
+import { Payer } from '../../payer/model/payer.entity'
 
 @Entity('insurance_coverages')
 @Unique('uq_insurance_coverages_tenant_provider_policy', ['tenantId', 'providerName', 'policyNumber'])
@@ -24,6 +25,14 @@ export class InsuranceCoverage {
   @JoinColumn({ name: 'patient_id' })
   patient: PatientEntity
 
+  /** Pagador (EPS/aseguradora) normalizado; nullable mientras se migra desde provider_name. */
+  @Column({ name: 'payer_id', type: 'uuid', nullable: true })
+  payerId: string | null
+
+  @ManyToOne(() => Payer, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'payer_id' })
+  payer: Payer | null
+
   @Column({ name: 'provider_name', type: 'varchar', length: 160 })
   providerName: string
 
@@ -41,6 +50,16 @@ export class InsuranceCoverage {
 
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean
+
+  /** Afiliación (base de copagos y cuotas moderadoras). */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  regime: 'contributivo' | 'subsidiado' | 'especial' | 'voluntario' | null
+
+  @Column({ name: 'affiliate_type', type: 'varchar', length: 20, nullable: true })
+  affiliateType: 'cotizante' | 'beneficiario' | 'adicional' | null
+
+  @Column({ name: 'income_level', type: 'varchar', length: 5, nullable: true })
+  incomeLevel: string | null
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date
