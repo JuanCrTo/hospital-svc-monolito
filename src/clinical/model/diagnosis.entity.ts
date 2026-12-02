@@ -62,6 +62,10 @@ export class Diagnosis {
   @Column({ name: 'amendment_reason', type: 'varchar', length: 500, nullable: true })
   amendmentReason: string | null
 
+  /** Confidencial: no se muestra en el portal del paciente (null = registro legado, aplica la regla por defecto). */
+  @Column({ type: 'boolean', nullable: true })
+  confidential: boolean | null
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date
 }

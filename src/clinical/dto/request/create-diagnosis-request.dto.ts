@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { IsIn, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength, ValidateIf } from 'class-validator'
+import { IsBoolean, IsIn, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength, ValidateIf } from 'class-validator'
 
 export class CreateDiagnosisRequestDto {
   @ApiProperty({ example: 'R10.4' })
@@ -35,4 +35,12 @@ export class CreateDiagnosisRequestDto {
   @IsString()
   @MaxLength(500)
   amendmentReason?: string
+
+  @ApiPropertyOptional({
+    description:
+      'Confidencial: no se muestra en el portal del paciente (el personal lo ve igual). Si se omite: en enmiendas se conserva la marca anterior; en diagnósticos nuevos aplica la regla por defecto (CIE-10 F, VIH, violencia sexual).'
+  })
+  @IsOptional()
+  @IsBoolean()
+  confidential?: boolean
 }

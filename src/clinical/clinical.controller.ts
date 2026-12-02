@@ -1,4 +1,6 @@
+import { CloseEncounterOnBehalfRequestDto } from './dto/request/close-encounter-on-behalf-request.dto'
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common'
+import { RequireCareRelationship } from 'src/care-access/require-care-relationship.decorator'
 import { ApiBearerAuth, ApiOperation, ApiQuery } from '@nestjs/swagger'
 import { CurrentUser } from 'src/decorators/request/current-user.decorator'
 import { RequirePermission } from 'src/decorators/request/require-permission.decorator'
@@ -32,6 +34,7 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ source: 'query' })
   @Get()
   @HttpCode(200)
   @RequirePermission('clinical:read')
@@ -53,6 +56,7 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
   @Get(':id')
   @HttpCode(200)
   @RequirePermission('clinical:read')
@@ -64,6 +68,7 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
   @Patch(':id/close')
   @HttpCode(200)
   @RequirePermission('clinical:write')
@@ -75,6 +80,23 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
+  @Patch(':id/close-on-behalf')
+  @HttpCode(200)
+  @RequirePermission('clinical:close_any')
+  @ApiOperation({ summary: 'Cerrar el encuentro de otro profesional (dirección médica, con motivo auditado)' })
+  @ApiStandardResponse(EncounterResponseDto, 200)
+  @ApiStandardError()
+  async closeEncounterOnBehalf(
+    @CurrentUser() ctx: AuthContext,
+    @Param('id') id: string,
+    @Body() dto: CloseEncounterOnBehalfRequestDto
+  ): Promise<EncounterResponseDto> {
+    return this.clinicalService.closeEncounter(id, ctx.tenantId, ctx.facilityId, ctx.userId, dto.reason)
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
   @Post(':id/notes')
   @HttpCode(201)
   @RequirePermission('clinical:write')
@@ -90,6 +112,7 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
   @Get(':id/notes')
   @HttpCode(200)
   @RequirePermission('clinical:read')
@@ -101,6 +124,7 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
   @Post(':id/vital-signs')
   @HttpCode(201)
   @RequirePermission('clinical:write')
@@ -116,6 +140,7 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
   @Get(':id/vital-signs')
   @HttpCode(200)
   @RequirePermission('clinical:read')
@@ -127,6 +152,7 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
   @Post(':id/diagnoses')
   @HttpCode(201)
   @RequirePermission('clinical:write')
@@ -142,6 +168,7 @@ export class ClinicalController {
   }
 
   @ApiBearerAuth('JWT-auth')
+  @RequireCareRelationship({ resource: 'encounter' })
   @Get(':id/diagnoses')
   @HttpCode(200)
   @RequirePermission('clinical:read')

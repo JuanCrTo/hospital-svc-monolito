@@ -1,3 +1,4 @@
+import { isDiagnosisHiddenFromPortal } from '../confidentiality/clinical-confidentiality'
 import { Encounter } from '../model/encounter.entity'
 import { ClinicalNote } from '../model/clinical-note.entity'
 import { VitalSign } from '../model/vital-sign.entity'
@@ -23,6 +24,7 @@ export function mapEncounterToDto(
     openedBy: encounter.openedBy,
     closedAt: encounter.closedAt,
     closedBy: encounter.closedBy,
+    closeOnBehalfReason: encounter.closeOnBehalfReason ?? null,
     createdAt: encounter.createdAt,
     updatedAt: encounter.updatedAt,
     notes: relations?.notes?.map(mapClinicalNoteToDto),
@@ -40,6 +42,7 @@ export function mapClinicalNoteToDto(note: ClinicalNote): ClinicalNoteResponseDt
     content: note.content,
     amendsNoteId: note.amendsNoteId,
     amendmentReason: note.amendmentReason,
+    confidential: note.confidential ?? false,
     createdAt: note.createdAt
   }
 }
@@ -73,6 +76,7 @@ export function mapDiagnosisToDto(diagnosis: Diagnosis): DiagnosisResponseDto {
     diagnosedAt: diagnosis.diagnosedAt,
     amendsDiagnosisId: diagnosis.amendsDiagnosisId,
     amendmentReason: diagnosis.amendmentReason,
+    confidential: isDiagnosisHiddenFromPortal(diagnosis),
     createdAt: diagnosis.createdAt
   }
 }

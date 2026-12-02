@@ -75,6 +75,10 @@ export class Encounter {
   @Column({ name: 'closed_by', type: 'uuid', nullable: true })
   closedBy: string | null
 
+  /** Motivo cuando cierra alguien distinto del profesional del encuentro (requiere clinical:close_any). */
+  @Column({ name: 'close_on_behalf_reason', type: 'varchar', length: 500, nullable: true })
+  closeOnBehalfReason: string | null
+
   @ManyToOne(() => UserEntity, { nullable: true, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'closed_by' })
   closedByUser: UserEntity | null

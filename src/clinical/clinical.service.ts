@@ -8,6 +8,7 @@ import { FacilityAssignment } from 'src/iam/model/facility-assignment.entity'
 import { Appointment } from 'src/appointment/model/appointment.entity'
 import { Encounter, EncounterStatus } from './model/encounter.entity'
 import { ClinicalNote } from './model/clinical-note.entity'
+import { defaultNoteConfidentiality, isDefaultConfidentialCode, isDiagnosisHiddenFromPortal } from './confidentiality/clinical-confidentiality'
 import { VitalSign } from './model/vital-sign.entity'
 import { Diagnosis } from './model/diagnosis.entity'
 import { CreateEncounterRequestDto } from './dto/request/create-encounter-request.dto'
@@ -82,15 +83,17 @@ export class ClinicalService {
     })
 
     try {
-      const saved = await this.encounterRepository.save(encounter)
-      await this.auditService.record({
-        action: 'CREATE',
-        resourceType: 'encounter',
-        resourceId: saved.id,
-        tenantId,
-        facilityId,
-        afterSummary: { patientId: saved.patientId, providerId: saved.providerUserId, status: saved.status }
-      })
+      const saved = await this.auditService.audited(
+        manager => manager.withRepository(this.encounterRepository).save(encounter),
+        saved => ({
+          action: 'CREATE',
+          resourceType: 'encounter',
+          resourceId: saved.id,
+          tenantId,
+          facilityId,
+          afterSummary: { patientId: saved.patientId, providerId: saved.providerUserId, status: saved.status }
+        })
+      )
       return mapEncounterToDto(saved)
     } catch (error) {
       if (this.isUniqueViolation(error)) throw new ConflictException('An encounter already exists for this appointment')
@@ -148,25 +151,54 @@ export class ClinicalService {
     })
   }
 
-  async closeEncounter(id: string, tenantId: string, facilityId: string, actorUserId: string): Promise<EncounterResponseDto> {
+  /**
+   * Firma (cierre) del encuentro. La firma el profesional del encuentro; otra persona solo vía `closeOnBehalf`
+   * (permiso clinical:close_any) con motivo. Exige un diagnóstico principal vigente. La BD hace cumplir ambas reglas.
+   */
+  async closeEncounter(
+    id: string,
+    tenantId: string,
+    facilityId: string,
+    actorUserId: string,
+    onBehalfReason?: string
+  ): Promise<EncounterResponseDto> {
     this.assertFacility(facilityId)
     const encounter = await this.getEncounterOrFail(id, tenantId, facilityId)
     if (encounter.status === 'closed') throw new ConflictException('Encounter is already closed')
+    const reason = onBehalfReason?.trim() || null
+    if (!reason && encounter.providerUserId !== actorUserId) {
+      throw new ForbiddenException('Only the encounter provider can sign (close) it; use close-on-behalf with a reason')
+    }
+    const hasPrimary = await this.diagnosisRepository
+      .createQueryBuilder('d')
+      .where('d.encounter_id = :id AND d.tenant_id = :tenantId AND d.diagnosis_type = :primary', { id, tenantId, primary: 'primary' })
+      .andWhere('NOT EXISTS (SELECT 1 FROM "diagnoses" s WHERE s."amends_diagnosis_id" = d."id")')
+      .getExists()
+    if (!hasPrimary) throw new ConflictException('A current primary diagnosis is required before closing the encounter')
 
-    encounter.status = 'closed'
-    encounter.closedAt = new Date()
-    encounter.closedBy = actorUserId
-    const saved = await this.encounterRepository.save(encounter)
-
-    await this.auditService.record({
-      action: 'STATE_CHANGE',
-      resourceType: 'encounter',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      beforeSummary: { status: 'open' },
-      afterSummary: { status: 'closed' }
-    })
+    // Cierre condicional: solo uno de dos cierres simultáneos gana; el registro queda sellado (trigger encounter_guard).
+    // clock_timestamp(): hora real del sellado (now() sería el inicio de la transacción, anterior a lo que esperó en bloqueos).
+    const saved = await this.auditService.audited(
+      async manager => {
+        const result = await manager
+          .createQueryBuilder()
+          .update(Encounter)
+          .set({ status: 'closed', closedAt: () => 'clock_timestamp()', closedBy: actorUserId, closeOnBehalfReason: reason })
+          .where('id = :id AND tenant_id = :tenantId AND facility_id = :facilityId AND status = :open', { id, tenantId, facilityId, open: 'open' })
+          .execute()
+        if (result.affected !== 1) throw new ConflictException('Encounter is already closed')
+        return manager.getRepository(Encounter).findOneOrFail({ where: { id, tenantId, facilityId } })
+      },
+      saved => ({
+        action: 'STATE_CHANGE',
+        resourceType: 'encounter',
+        resourceId: saved.id,
+        tenantId,
+        facilityId,
+        beforeSummary: { status: 'open' },
+        afterSummary: { status: 'closed', signedBy: actorUserId, onBehalf: !!reason, reason }
+      })
+    )
     return mapEncounterToDto(saved)
   }
 
@@ -179,17 +211,25 @@ export class ClinicalService {
   ): Promise<ClinicalNoteResponseDto> {
     this.assertFacility(facilityId)
     const encounter = await this.getEncounterOrFail(encounterId, tenantId, facilityId)
-    this.assertOpen(encounter)
+    this.assertWritable(encounter, !!dto.amendsNoteId)
 
+    let previousConfidential: boolean | null = null
     if (dto.amendsNoteId) {
       const amended = await this.noteRepository.findOne({
         where: { id: dto.amendsNoteId, encounterId, tenantId, facilityId }
       })
       if (!amended) throw new BadRequestException('Amended note does not belong to this encounter')
       if (!dto.amendmentReason) throw new BadRequestException('amendmentReason is required when amending a note')
+      const superseded = await this.noteRepository.exists({ where: { amendsNoteId: dto.amendsNoteId, tenantId } })
+      if (superseded) throw new ConflictException('This note version was already amended; amend the current version instead')
+      previousConfidential = amended.confidential ?? false
     } else if (dto.amendmentReason) {
       throw new BadRequestException('amendmentReason requires amendsNoteId')
     }
+
+    // Nota nueva sin marca explícita: confidencial si la atención ya tiene un diagnóstico confidencial vigente.
+    const autoConfidential =
+      dto.confidential === undefined && !dto.amendsNoteId ? await this.encounterHasConfidentialDiagnosis(encounterId, tenantId) : false
 
     const note = this.noteRepository.create({
       tenantId,
@@ -199,18 +239,29 @@ export class ClinicalService {
       noteType: dto.noteType,
       content: dto.content,
       amendsNoteId: dto.amendsNoteId ?? null,
-      amendmentReason: dto.amendmentReason ?? null
+      amendmentReason: dto.amendmentReason ?? null,
+      // Marca explícita; si se omite, la enmienda conserva la de la versión anterior y la nota nueva es visible.
+      confidential: dto.confidential ?? previousConfidential ?? autoConfidential
     })
-    const saved = await this.noteRepository.save(note)
-
-    await this.auditService.record({
-      action: 'CREATE',
-      resourceType: 'clinical_note',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      afterSummary: { encounterId, noteType: saved.noteType, amendsNoteId: saved.amendsNoteId }
-    })
+    const saved = await this.auditService.audited(
+      manager => manager.withRepository(this.noteRepository).save(note),
+      saved => ({
+        action: 'CREATE',
+        resourceType: 'clinical_note',
+        resourceId: saved.id,
+        tenantId,
+        facilityId,
+        beforeSummary: dto.amendsNoteId ? { confidential: previousConfidential } : null,
+        afterSummary: {
+          encounterId,
+          noteType: saved.noteType,
+          amendsNoteId: saved.amendsNoteId,
+          confidential: saved.confidential,
+          confidentialitySource: dto.confidential !== undefined ? 'explicit' : dto.amendsNoteId ? 'previous_version' : autoConfidential ? 'encounter_diagnosis' : 'default',
+          confidentialityChanged: !!dto.amendsNoteId && previousConfidential !== saved.confidential
+        }
+      })
+    )
     return mapClinicalNoteToDto(saved)
   }
 
@@ -229,7 +280,7 @@ export class ClinicalService {
       facilityId,
       afterSummary: { count: notes.length }
     })
-    return notes.map(mapClinicalNoteToDto)
+    return withVersionInfo(notes.map(mapClinicalNoteToDto), note => note.amendsNoteId)
   }
 
   async addVitalSigns(
@@ -241,7 +292,7 @@ export class ClinicalService {
   ): Promise<VitalSignResponseDto> {
     this.assertFacility(facilityId)
     const encounter = await this.getEncounterOrFail(encounterId, tenantId, facilityId)
-    this.assertOpen(encounter)
+    this.assertWritable(encounter, false)
     if (!this.hasAnyMeasurement(dto)) throw new BadRequestException('At least one vital sign measurement is required')
 
     const vitalSign = this.vitalSignRepository.create({
@@ -259,16 +310,17 @@ export class ClinicalService {
       weight: dto.weight ?? null,
       height: dto.height ?? null
     })
-    const saved = await this.vitalSignRepository.save(vitalSign)
-
-    await this.auditService.record({
-      action: 'CREATE',
-      resourceType: 'vital_sign',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      afterSummary: { encounterId, measuredAt: saved.measuredAt }
-    })
+    const saved = await this.auditService.audited(
+      manager => manager.withRepository(this.vitalSignRepository).save(vitalSign),
+      saved => ({
+        action: 'CREATE',
+        resourceType: 'vital_sign',
+        resourceId: saved.id,
+        tenantId,
+        facilityId,
+        afterSummary: { encounterId, measuredAt: saved.measuredAt }
+      })
+    )
     return mapVitalSignToDto(saved)
   }
 
@@ -299,14 +351,20 @@ export class ClinicalService {
   ): Promise<DiagnosisResponseDto> {
     this.assertFacility(facilityId)
     const encounter = await this.getEncounterOrFail(encounterId, tenantId, facilityId)
-    this.assertOpen(encounter)
+    this.assertWritable(encounter, !!dto.amendsDiagnosisId)
 
+    let previousConfidential: boolean | null = null
+    let previousCode: string | null = null
     if (dto.amendsDiagnosisId) {
       const amended = await this.diagnosisRepository.findOne({
         where: { id: dto.amendsDiagnosisId, encounterId, tenantId, facilityId }
       })
       if (!amended) throw new BadRequestException('Amended diagnosis does not belong to this encounter')
       if (!dto.amendmentReason) throw new BadRequestException('amendmentReason is required when amending a diagnosis')
+      const superseded = await this.diagnosisRepository.exists({ where: { amendsDiagnosisId: dto.amendsDiagnosisId, tenantId } })
+      if (superseded) throw new ConflictException('This diagnosis version was already amended; amend the current version instead')
+      previousConfidential = isDiagnosisHiddenFromPortal(amended)
+      previousCode = amended.code
     } else if (dto.amendmentReason) {
       throw new BadRequestException('amendmentReason requires amendsDiagnosisId')
     }
@@ -321,18 +379,29 @@ export class ClinicalService {
       diagnosedBy: actorUserId,
       diagnosedAt: dto.diagnosedAt ? this.parseDate(dto.diagnosedAt, 'diagnosedAt') : new Date(),
       amendsDiagnosisId: dto.amendsDiagnosisId ?? null,
-      amendmentReason: dto.amendmentReason ?? null
+      amendmentReason: dto.amendmentReason ?? null,
+      confidential: dto.confidential ?? this.defaultDiagnosisConfidentiality(dto.code, previousCode, previousConfidential)
     })
-    const saved = await this.diagnosisRepository.save(diagnosis)
-
-    await this.auditService.record({
-      action: 'CREATE',
-      resourceType: 'diagnosis',
-      resourceId: saved.id,
-      tenantId,
-      facilityId,
-      afterSummary: { encounterId, code: saved.code, diagnosisType: saved.diagnosisType }
-    })
+    const saved = await this.auditService.audited(
+      manager => manager.withRepository(this.diagnosisRepository).save(diagnosis),
+      saved => ({
+        action: 'CREATE',
+        resourceType: 'diagnosis',
+        resourceId: saved.id,
+        tenantId,
+        facilityId,
+        beforeSummary: dto.amendsDiagnosisId ? { confidential: previousConfidential } : null,
+        afterSummary: {
+          encounterId,
+          code: saved.code,
+          diagnosisType: saved.diagnosisType,
+          amendsDiagnosisId: saved.amendsDiagnosisId,
+          confidential: saved.confidential,
+          confidentialitySource: dto.confidential === undefined ? 'default' : 'explicit',
+          confidentialityChanged: !!dto.amendsDiagnosisId && previousConfidential !== saved.confidential
+        }
+      })
+    )
     return mapDiagnosisToDto(saved)
   }
 
@@ -351,7 +420,29 @@ export class ClinicalService {
       facilityId,
       afterSummary: { count: diagnoses.length }
     })
-    return diagnoses.map(mapDiagnosisToDto)
+    return withVersionInfo(diagnoses.map(mapDiagnosisToDto), diagnosis => diagnosis.amendsDiagnosisId)
+  }
+
+  /**
+   * Marca cuando el profesional no la indica: el diagnóstico nuevo toma la regla por defecto (CIE-10 F, VIH, violencia
+   * sexual); la enmienda conserva la de la versión anterior, salvo que cambie a un código sensible desde uno que no lo era.
+   */
+  /** true si algún diagnóstico vigente (no enmendado) de la atención queda oculto del portal. */
+  private async encounterHasConfidentialDiagnosis(encounterId: string, tenantId: string): Promise<boolean> {
+    const diagnoses = await this.diagnosisRepository
+      .createQueryBuilder('d')
+      .select(['d.id', 'd.code', 'd.confidential'])
+      .where('d.tenant_id = :tenantId', { tenantId })
+      .andWhere('d.encounter_id = :encounterId', { encounterId })
+      .andWhere('NOT EXISTS (SELECT 1 FROM "diagnoses" newer WHERE newer."amends_diagnosis_id" = d.id)')
+      .getMany()
+    return defaultNoteConfidentiality(diagnoses)
+  }
+
+  private defaultDiagnosisConfidentiality(code: string, previousCode: string | null, previousConfidential: boolean | null): boolean {
+    if (previousConfidential === null || previousCode === null) return isDefaultConfidentialCode(code)
+    if (!isDefaultConfidentialCode(previousCode) && isDefaultConfidentialCode(code)) return true
+    return previousConfidential
   }
 
   private async getEncounterOrFail(id: string, tenantId: string, facilityId: string): Promise<Encounter> {
@@ -372,8 +463,14 @@ export class ClinicalService {
     if (!assignment) throw new BadRequestException('Provider is not assigned to the facility')
   }
 
-  private assertOpen(encounter: Encounter): void {
-    if (encounter.status !== 'open') throw new ConflictException('Encounter is closed')
+  /**
+   * Encuentro abierto: se registra libremente. Encuentro cerrado (historia sellada): solo enmiendas con motivo,
+   * que quedan como versiones nuevas sin tocar el original. La BD lo hace cumplir también (enforce_encounter_writable).
+   */
+  private assertWritable(encounter: Encounter, isAmendment: boolean): void {
+    if (encounter.status !== 'open' && !isAmendment) {
+      throw new ConflictException('Encounter is closed: only amendments (amends…Id + amendmentReason) can be added')
+    }
   }
 
   private assertFacility(facilityId: string): void {
@@ -395,4 +492,17 @@ export class ClinicalService {
   private isUniqueViolation(error: unknown): boolean {
     return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505'
   }
+}
+
+/** Marca cada versión con su sucesora (si fue enmendada) y si es la vigente. */
+function withVersionInfo<T extends { id: string }>(
+  items: T[],
+  amends: (item: T) => string | null
+): Array<T & { supersededById: string | null; isCurrent: boolean }> {
+  const successorOf = new Map<string, string>()
+  for (const item of items) {
+    const previous = amends(item)
+    if (previous) successorOf.set(previous, item.id)
+  }
+  return items.map(item => ({ ...item, supersededById: successorOf.get(item.id) ?? null, isCurrent: !successorOf.has(item.id) }))
 }

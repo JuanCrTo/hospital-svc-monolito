@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger'
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 
 export class DiagnosisResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -28,6 +28,15 @@ export class DiagnosisResponseDto {
   @ApiProperty({ nullable: true })
   amendmentReason: string | null
 
+  @ApiProperty({ description: 'Confidencial: no se muestra en el portal del paciente' })
+  confidential: boolean
+
   @ApiProperty()
   createdAt: Date
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true, description: 'Enmienda que reemplaza esta versión (solo en listados)' })
+  supersededById?: string | null
+
+  @ApiPropertyOptional({ description: 'true si es la versión vigente de la diagnóstico (no ha sido enmendada)' })
+  isCurrent?: boolean
 }

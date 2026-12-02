@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger'
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { ClinicalNoteResponseDto } from './clinical-note-response.dto'
 import { VitalSignResponseDto } from './vital-sign-response.dto'
 import { DiagnosisResponseDto } from './diagnosis-response.dto'
@@ -36,6 +36,9 @@ export class EncounterResponseDto {
 
   @ApiProperty({ format: 'uuid', nullable: true })
   closedBy: string | null
+
+  @ApiPropertyOptional({ nullable: true, description: 'Motivo si lo cerró alguien distinto del profesional del encuentro' })
+  closeOnBehalfReason: string | null
 
   @ApiProperty()
   createdAt: Date
