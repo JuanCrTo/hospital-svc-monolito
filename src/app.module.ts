@@ -27,6 +27,7 @@ import { PharmacyModule } from './pharmacy/pharmacy.module'
 import { HospitalizationModule } from './hospitalization/hospitalization.module'
 import { EmployeeModule } from './employee/employee.module'
 import { PayerModule } from './payer/payer.module'
+import { AgreementModule } from './agreement/agreement.module'
 import { CareAccessModule } from './care-access/care-access.module'
 
 @Module({
@@ -51,6 +52,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     HospitalizationModule,
     EmployeeModule,
     PayerModule,
+    AgreementModule,
     CareAccessModule,
     MedicalRecordModule,
     MedicineModule,
