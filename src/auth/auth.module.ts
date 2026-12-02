@@ -9,12 +9,14 @@ import { AuthGuard } from './auth.guard'
 import { EmailModule } from '../email/email.module'
 import { IamModule } from '../iam/iam.module'
 import { PermissionsGuard } from '../common/guards/permissions.guard'
+import { LoggerModule } from '../common/logging/logger.module'
 
 @Module({
   imports: [
     UserModule,
     EmailModule,
     IamModule,
+    LoggerModule,
     JwtModule.registerAsync({
       global: false,
       useClass: JwtSignInConfigService

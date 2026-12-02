@@ -1,3 +1,4 @@
+import { resolveIp } from 'src/common/logging/log.middleware'
 import { Body, Controller, HttpCode, Post, Req } from '@nestjs/common'
 import { Public } from '../decorators/request/public.decorator'
 import { AuthService } from './auth.service'
@@ -15,6 +16,7 @@ import { CurrentUser } from 'src/decorators/request/current-user.decorator'
 import { AuthenticatedOnly } from 'src/decorators/request/authenticated-only.decorator'
 import { AcceptInvitationRequestDto } from 'src/iam/dto/request/accept-invitation-request.dto'
 import { AuthContext } from 'src/iam/interfaces/auth-context.interface'
+import { ConfirmPasswordResetRequestDto } from 'src/user/password-reset/dto/password-reset-request.dto'
 
 @Controller('auth')
 export class AuthController {
@@ -77,7 +79,7 @@ export class AuthController {
 
   @Public()
   @Post('password-reset')
-  @HttpCode(201)
+  @HttpCode(200)
   @ApiOperation({ summary: 'Request a password reset' })
   @ApiStandardResponse(null, 201)
   @ApiStandardError()
@@ -89,11 +91,20 @@ export class AuthController {
     return this.authService.handleForgotPassword(email)
   }
 
+  @Public()
+  @Post('password-reset/confirm')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Fijar una nueva contraseña con el enlace de un solo uso (cierra todas las sesiones)' })
+  @ApiBody({ type: ConfirmPasswordResetRequestDto })
+  @ApiStandardResponse(null, 200)
+  @ApiStandardError()
+  async confirmPasswordReset(@Body() dto: ConfirmPasswordResetRequestDto): Promise<void> {
+    return this.authService.confirmPasswordReset(dto.token, dto.password)
+  }
+
   private tokenMeta(request: Request) {
-    const forwarded = request.headers['x-forwarded-for']
-    const forwardedIp = Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0]
     return {
-      ip: forwardedIp?.trim() || request.ip || request.socket?.remoteAddress || null,
+      ip: resolveIp(request),
       userAgent: request.headers['user-agent'] ?? null
     }
   }

@@ -1,13 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { IsOptional, IsUUID } from 'class-validator'
+import { IsOptional } from 'class-validator'
+import { IsUuidLike } from 'src/decorators/validation/is-uuid-like.decorator'
 
 export class SelectContextRequestDto {
   @ApiProperty({ format: 'uuid' })
-  @IsUUID()
+  @IsUuidLike()
   tenantId: string
 
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
-  @IsUUID()
+  @IsUuidLike()
   facilityId?: string
 }
