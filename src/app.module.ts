@@ -37,6 +37,7 @@ import { PatientFollowUpModule } from './patient-follow-up/patient-follow-up.mod
 import { EmployeeModule } from './employee/employee.module'
 import { PayrollModule } from './payroll/payroll.module'
 import { RoomModule } from './room/room.module'
+import { EquipmentModule } from './equipment/equipment.module'
 import { LabModule } from './lab/lab.module'
 import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
@@ -80,6 +81,7 @@ import { ShiftModule } from './shift/shift.module'
     PayrollModule,
     ShiftModule,
     RoomModule,
+    EquipmentModule,
     LabModule,
     PayerModule,
     AgreementModule,
