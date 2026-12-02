@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common'
+import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { IsNull } from 'typeorm'
 import { In, Repository } from 'typeorm'
@@ -15,6 +15,8 @@ import { UserResumenResponseDto } from './dto/response/user-resumen-response.dto
 import { mapUserDetailsToDto } from './mapper/user-details-response.mapper'
 import { mapUserResumenToDto } from './mapper/user-resumen-response.mapper'
 import { mapPatientToDto } from 'src/patient/mapper/patient-response.mapper'
+import { AuditService } from 'src/common/logging/audit/audit.service'
+import { PasswordResetService } from './password-reset/password-reset.service'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -28,7 +30,9 @@ export class UserService {
     @InjectRepository(RefreshToken)
     private readonly refreshTokenRepository: Repository<RefreshToken>,
     private readonly patientService: PatientService,
-    private readonly emailService: EmailService
+    private readonly emailService: EmailService,
+    private readonly auditService: AuditService,
+    private readonly passwordResetService: PasswordResetService
   ) {}
 
   async createForTenant(createUserDto: CreateUserDto, tenantId: string): Promise<UserDetailsResponseDto> {
@@ -113,17 +117,77 @@ export class UserService {
     return users.map(mapUserResumenToDto)
   }
 
-  async updatePasswordForTenant(id: string, tenantId: string, password: string): Promise<UserResumenResponseDto> {
+  /**
+   * Un administrador NO fija contraseñas ajenas: solo puede enviar al usuario un enlace de un solo uso
+   * para que él mismo la elija. Además solo sobre cuentas EXCLUSIVAS de su hospital y no privilegiadas
+   * (las cuentas son globales y compartirlas permitiría tomar el acceso en otros hospitales).
+   */
+  async sendPasswordResetLinkForTenant(id: string, tenantId: string, actorUserId: string): Promise<{ sent: boolean; expiresAt: Date } | null> {
     if (!(await this.isTenantMember(id, tenantId))) return null
-    return this.updatePassword(id, password)
+    if (id !== actorUserId) await this.assertManageableAccount(id, tenantId, actorUserId)
+    const { expiresAt } = await this.passwordResetService.request({ userId: id, origin: 'admin', requestedBy: actorUserId, tenantId })
+    return { sent: true, expiresAt }
   }
 
-  async deleteForTenant(id: string, tenantId: string): Promise<boolean> {
+  /**
+   * "Eliminar" un usuario del hospital = revocar su membresía. Nunca se borran datos clínicos
+   * (antes se borraba físicamente la ficha de paciente asociada).
+   */
+  async deleteForTenant(id: string, tenantId: string, actorUserId: string): Promise<boolean> {
     if (!(await this.isTenantMember(id, tenantId))) return false
-    await this.patientService.deleteByUserAndTenant(id, tenantId)
-    await this.refreshTokenRepository.update({ userId: id, tenantId, revokedAt: IsNull() }, { revokedAt: new Date() })
-    await this.membershipRepository.delete({ userId: id, tenantId })
+    if (id === actorUserId) throw new ForbiddenException('You cannot remove your own access')
+    await this.assertManageableAccount(id, tenantId, actorUserId)
+
+    await this.membershipRepository
+      .createQueryBuilder()
+      .update(Membership)
+      .set({ status: 'revoked', permissionsVersion: () => 'permissions_version + 1' })
+      .where('user_id = :id AND tenant_id = :tenantId', { id, tenantId })
+      .execute()
+    await this.auditService.audited(
+      manager => manager.withRepository(this.refreshTokenRepository).update({ userId: id, tenantId, revokedAt: IsNull() }, { revokedAt: new Date() }),
+      () => ({
+        action: 'STATE_CHANGE',
+        resourceType: 'membership',
+        resourceId: id,
+        tenantId,
+        actorUserId,
+        afterSummary: { userId: id, status: 'revoked', via: 'DELETE /users/:id' }
+      })
+    )
     return true
+  }
+
+  /** Bloquea la gestión de cuentas compartidas entre hospitales, de plataforma o de administradores del hospital. */
+  private async assertManageableAccount(targetUserId: string, tenantId: string, actorUserId: string): Promise<void> {
+    // Las membresías de OTROS hospitales están ocultas por RLS en este contexto: la comprobación se hace
+    // con alcance de plataforma local a una transacción de solo lectura (no se devuelve ningún dato ajeno).
+    const [row]: Array<{ is_platform_admin: boolean; other_tenants: number; target_is_admin: boolean; actor_is_admin: boolean }> =
+      await this.userRepository.manager.transaction(async manager => {
+        await manager.query("SELECT set_config('app.is_platform', 'true', true)")
+        return manager.query(
+          `SELECT u."is_platform_admin",
+                (SELECT count(*)::int FROM "memberships" m WHERE m."user_id" = u."id" AND m."tenant_id" <> $2 AND m."status" <> 'revoked') AS other_tenants,
+                EXISTS (
+                  SELECT 1 FROM "memberships" m JOIN "membership_roles" mr ON mr."membership_id" = m."id"
+                  JOIN "roles" r ON r."id" = mr."role_id" AND r."code" = 'tenant_admin'
+                  WHERE m."user_id" = u."id" AND m."tenant_id" = $2
+                ) AS target_is_admin,
+                EXISTS (
+                  SELECT 1 FROM "memberships" m JOIN "membership_roles" mr ON mr."membership_id" = m."id"
+                  JOIN "roles" r ON r."id" = mr."role_id" AND r."code" = 'tenant_admin'
+                  WHERE m."user_id" = $3 AND m."tenant_id" = $2 AND m."status" = 'active'
+                ) AS actor_is_admin
+         FROM "users" u WHERE u."id" = $1`,
+          [targetUserId, tenantId, actorUserId]
+        )
+      })
+    if (!row) return
+    if (row.is_platform_admin) throw new ForbiddenException('Platform administrator accounts cannot be managed from a hospital')
+    if (row.other_tenants > 0) {
+      throw new ForbiddenException('This account also belongs to another hospital; the user must reset their own password')
+    }
+    if (row.target_is_admin && !row.actor_is_admin) throw new ForbiddenException('Only a hospital administrator can manage another administrator')
   }
 
   async findByIdRaw(id: string): Promise<UserEntity | null> {
