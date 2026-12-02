@@ -6,8 +6,11 @@ interface PgClient {
   query(sql: string, values: unknown[]): Promise<unknown>
 }
 
-interface PgPool {
-  on(event: 'acquire', listener: (client: PgClient) => void): void
+type ObtainConnection = () => Promise<[PgClient, (error?: unknown) => void]>
+
+interface PostgresDriverLike {
+  obtainMasterConnection?: ObtainConnection
+  obtainSlaveConnection?: ObtainConnection
 }
 
 const SET_CONTEXT_SQL = `
@@ -17,6 +20,14 @@ const SET_CONTEXT_SQL = `
          set_config('app.is_platform', $4, false)
 `
 
+/**
+ * Fija el contexto RLS (hospital, sede, usuario, plataforma) en cada conexión que TypeORM toma del pool.
+ *
+ * IMPORTANTE: no se usa el evento `acquire` del pool. Cuando el pool está lleno, la conexión se entrega a una petición
+ * en espera DENTRO del contexto asíncrono de la petición que la libera, así que `acquire` leía el contexto equivocado
+ * y una petición podía consultar con el hospital/usuario/elevación de otra. Aquí el contexto se lee después del `await`,
+ * que siempre continúa en el contexto de quien pidió la conexión, y el `set_config` se completa antes de devolverla.
+ */
 @Injectable()
 export class RlsService implements OnModuleInit {
   private readonly logger = new Logger(RlsService.name)
@@ -24,19 +35,29 @@ export class RlsService implements OnModuleInit {
   constructor(private readonly dataSource: DataSource) {}
 
   onModuleInit(): void {
-    const pool = (this.dataSource.driver as unknown as { master?: PgPool }).master
-    if (!pool?.on) return
+    const driver = this.dataSource.driver as unknown as PostgresDriverLike
+    for (const method of ['obtainMasterConnection', 'obtainSlaveConnection'] as const) {
+      const original = driver[method]
+      if (typeof original !== 'function') continue
+      const bound = original.bind(driver)
+      driver[method] = async () => {
+        const connection = await bound()
+        const [client, release] = connection
+        try {
+          await client.query(SET_CONTEXT_SQL, RlsService.contextValues())
+        } catch (error) {
+          // Sin contexto aplicado la conexión no debe usarse: se devuelve al pool con error (se descarta).
+          release(error)
+          this.logger.error(`RLS context not applied: ${(error as Error).message}`)
+          throw error
+        }
+        return connection
+      }
+    }
+  }
 
-    pool.on('acquire', client => {
-      const context = getLogContext()
-      client
-        .query(SET_CONTEXT_SQL, [
-          context?.tenantId ?? '',
-          context?.facilityId ?? '',
-          context?.actorUserId ?? '',
-          context?.isPlatformAdmin ? 'true' : 'false'
-        ])
-        .catch((error: Error) => this.logger.warn(`RLS context not applied: ${error.message}`))
-    })
+  static contextValues(): string[] {
+    const context = getLogContext()
+    return [context?.tenantId ?? '', context?.facilityId ?? '', context?.actorUserId ?? '', context?.isPlatformAdmin ? 'true' : 'false']
   }
 }

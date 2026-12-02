@@ -20,4 +20,14 @@ export const buildTypeOrmOptions = (env: (key: string) => string | undefined): D
   logging: env('DB_LOGGING') === 'true'
 })
 
-export default new DataSource(buildTypeOrmOptions(key => process.env[key]))
+/**
+ * DataSource del CLI de migraciones. Usa credenciales de dueño del esquema (`DB_MIGRATION_*`),
+ * separadas de las de la API (`DB_USER`/`DB_PASSWORD` = rol `hospital_app`, sin BYPASSRLS).
+ */
+const migrationEnv = (key: string): string | undefined => {
+  if (key === 'DB_USER') return process.env.DB_MIGRATION_USER ?? process.env.DB_USER
+  if (key === 'DB_PASSWORD') return process.env.DB_MIGRATION_PASSWORD ?? process.env.DB_PASSWORD
+  return process.env[key]
+}
+
+export default new DataSource(buildTypeOrmOptions(migrationEnv))

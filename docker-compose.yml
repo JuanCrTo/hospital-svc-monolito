@@ -16,8 +16,10 @@ services:
       PORT: 4000
       DB_HOST: postgres
       DB_PORT: 5432
-      DB_USER: ${DB_USER:-hospital}
-      DB_PASSWORD: ${DB_PASSWORD:-hospital}
+      DB_USER: ${DB_USER:-hospital_app}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_MIGRATION_USER: ${DB_MIGRATION_USER:-hospital}
+      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:-hospital}
       DB_NAME: ${DB_NAME:-hospital}
       DB_SSL: 'false'
     volumes:
@@ -44,13 +46,13 @@ services:
     ports:
       - '5432:5432'
     environment:
-      POSTGRES_USER: ${DB_USER:-hospital}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-hospital}
+      POSTGRES_USER: ${DB_MIGRATION_USER:-hospital}
+      POSTGRES_PASSWORD: ${DB_MIGRATION_PASSWORD:-hospital}
       POSTGRES_DB: ${DB_NAME:-hospital}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-hospital} -d ${DB_NAME:-hospital}']
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_MIGRATION_USER:-hospital} -d ${DB_NAME:-hospital}']
       interval: 10s
       timeout: 5s
       retries: 5
