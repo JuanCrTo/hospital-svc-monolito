@@ -1,0 +1,100 @@
+// Fase 2 · riesgo para el paciente: reactividad cruzada de alergias, dispensación única, doble admisión.
+import { call, check, fmt, ok, receiveLot, report, rxLine, setupTenant, sql, sqlErr, uid } from '../lib.mjs'
+
+const { T, tokens } = await setupTenant('ps', 'admin@t.test', [['doc@t.test', ['physician', 'head_nurse', 'admissions']], ['dir@t.test', ['physician', 'admissions']], ['local@t.test', ['pharmacist']]])
+const D = tokens['doc@t.test'], D2 = tokens['dir@t.test'], PH = tokens['local@t.test'], A = tokens.admin
+const patient = async n => (await call('POST', '/patients', A, { identificationType: 'cedula', identification: String(n), firstname: 'P', middlename: 'B', lastname: 'C', secondlastname: 'D', birth: '1990-01-01', location: 'x' })).data.id
+const enc = async (p, token = D) => (await call('POST', '/clinical/encounters', token, { patientId: p, providerId: uid(token === D ? 'doc@t.test' : 'dir@t.test') })).data?.id
+const pid = await patient(7001)
+const E1 = await enc(pid)
+const med = async (code, name, activeIngredient) => (await call('POST', '/pharmacy/medications', PH, { code, name, activeIngredient, concentration: '500 mg', unitOfMeasure: 'tableta' })).data?.id
+const AMOX = await med('AMX', 'Amoxicilina 500 mg', 'Amoxicilina')
+const CEF = await med('CEF', 'Ceftriaxona 1 g', 'Ceftriaxona')
+const AZI = await med('AZI', 'Azitromicina 500 mg', 'Azitromicina')
+const TMP = await med('TMP', 'Trimetoprim Sulfametoxazol', 'Trimetoprim + Sulfametoxazol')
+const OLD = await med('OLD', 'Medicamento retirado', 'Paracetamol')
+await call('PATCH', `/pharmacy/medications/${OLD}/status`, PH, { status: 'inactive' })
+for (const m of [AMOX, CEF, AZI, TMP]) await receiveLot(PH, m, `L-${m.slice(0, 4)}`, '2030-01-01', 100)
+const al1 = await call('POST', `/patients/${pid}/allergies`, D, { type: 'allergy', category: 'medication', substance: 'Penicilina', criticality: 'high' })
+const al2 = await call('POST', `/patients/${pid}/allergies`, D, { type: 'allergy', category: 'other', substance: 'Sulfas', criticality: 'low' })
+check('setup (patient, encounter, meds, stock, allergies)', !!E1 && !!AMOX && ok(al1) && ok(al2), `${fmt(al1)} ${fmt(al2)}`)
+const line = (m, q = 2) => rxLine(m, q, { doseAmount: 500, doseUnit: 'mg' })
+const rx = (lines, extra = {}, token = D, e = E1) => call('POST', '/pharmacy/prescriptions', token, { encounterId: e, lines, ...extra })
+
+// ── 5.1 Reactividad cruzada ──────────────────────────────────────
+const r1 = await rx([line(AMOX)])
+check('penicillin allergy blocks amoxicillin (drug_class)', r1.status === 409 && /drug_class/.test(JSON.stringify(r1.raw)), fmt(r1))
+const r2 = await rx([line(CEF)])
+check('penicillin allergy warns on cephalosporin (related_class)', r2.status === 409 && /related_class/.test(JSON.stringify(r2.raw)), fmt(r2))
+const r3 = await rx([line(TMP)])
+check('allergy registered as category "other" (Sulfas) still blocks TMP-SMX', r3.status === 409 && /drug_class/.test(JSON.stringify(r3.raw)), fmt(r3))
+const r4 = await rx([line(AZI)])
+check('unrelated antibiotic (azithromycin) is allowed', ok(r4), fmt(r4))
+check('trivial override reason is rejected', (await rx([line(AMOX)], { allergyOverrideReason: 'ok' })).status === 409)
+const ovr = await rx([line(AMOX)], { allergyOverrideReason: 'Desensibilización programada bajo supervisión de alergología' })
+check('justified override is accepted', ok(ovr), fmt(ovr))
+check('override audit is linked to the prescription (same transaction)', sql(`select count(*) from audit_logs where resource_type='allergy_override' and resource_id='${ovr.data?.id}'`) === '1')
+check('inactive medication cannot be prescribed', (await rx([line(OLD)])).status === 409)
+const chk = await call('POST', `/patients/${pid}/allergies/check`, D, { medicationIds: [CEF] })
+check('allergy check endpoint reports the family names', /Penicilinas/.test(JSON.stringify(chk.raw)) && /Cefalosporinas/.test(JSON.stringify(chk.raw)), fmt(chk))
+
+// ── 5.6 Dispensación única ──────────────────────────────────────
+const RX1 = r4.data.id
+const stock = m => Number(sql(`select sum(quantity_on_hand) from inventory_items where medication_id='${m}'`))
+const before = stock(AZI)
+check('first dispense succeeds', ok(await call('POST', `/pharmacy/prescriptions/${RX1}/dispense`, PH)))
+const d2 = await call('POST', `/pharmacy/prescriptions/${RX1}/dispense`, PH)
+check('second dispense of the same prescription → 409', d2.status === 409 && /already been dispensed/.test(d2.message), fmt(d2))
+check('stock decreased exactly once', stock(AZI) === before - 2)
+const RX2 = (await rx([line(AZI, 3)], { duplicateTherapyReason: 'Esquema prolongado indicado por infectología' })).data?.id
+const before2 = stock(AZI)
+const par = await Promise.all(Array.from({ length: 6 }, () => call('POST', `/pharmacy/prescriptions/${RX2}/dispense`, PH)))
+check('6 concurrent dispenses → exactly one succeeds', par.filter(ok).length === 1 && par.filter(r => r.status === 409).length === 5, par.map(r => r.status).join(','))
+check('concurrent dispensing decreased stock only once', stock(AZI) === before2 - 3)
+check('prescription status is dispensada with who/when', sql(`select status||'|'||(dispensed_by='${uid('local@t.test')}')::text||'|'||(dispensed_at is not null)::text from prescriptions where id='${RX2}'`) === 'dispensada|true|true')
+check('cannot cancel a dispensed prescription', (await call('POST', `/pharmacy/prescriptions/${RX2}/cancel`, D, { reason: 'Ya no se requiere el tratamiento' })).status === 409)
+const RX3 = (await rx([line(AZI)], { duplicateTherapyReason: 'Esquema prolongado indicado por infectología' })).data?.id
+check('cancel needs a reason (min 10)', (await call('POST', `/pharmacy/prescriptions/${RX3}/cancel`, D, { reason: 'x' })).status === 400)
+const can = await call('POST', `/pharmacy/prescriptions/${RX3}/cancel`, D, { reason: 'Cambio de esquema por resultado de cultivo' })
+check('active prescription can be cancelled', ok(can) && can.data?.status === 'anulada', fmt(can))
+check('cancelled prescription cannot be dispensed', (await call('POST', `/pharmacy/prescriptions/${RX3}/dispense`, PH)).status === 409)
+check('DB: dispensed prescription cannot be modified', /can no longer change/.test(sqlErr(`update prescriptions set status='activa' where id='${RX2}'`)))
+check('DB: prescription cannot be deleted', /cannot be deleted/.test(sqlErr(`delete from prescriptions where id='${RX3}'`)))
+check('DB: prescription lines are immutable', /append-only/.test(sqlErr(`update prescription_lines set quantity=99 where prescription_id='${RX1}'`)))
+const RX4 = (await rx([line(AZI)], { duplicateTherapyReason: 'Esquema prolongado indicado por infectología' })).data?.id
+check('DB: active prescription cannot change patient/medication data', /only the transition/.test(sqlErr(`update prescriptions set instructions='x' where id='${RX4}'`)))
+
+// ── 6.3 Doble admisión ───────────────────────────────────────────
+const bed = async code => (await call('POST', '/hospitalization/beds', D, { code, ward: 'Medicina interna' })).data?.id
+const B1 = await bed('101'), B2 = await bed('102'), B3 = await bed('103'), B4 = await bed('104')
+const adm = await call('POST', '/hospitalization/admissions', D, { encounterId: E1, bedId: B1 })
+check('admission succeeds', ok(adm), fmt(adm))
+check('same patient cannot be admitted twice (other bed) → 409', (await call('POST', '/hospitalization/admissions', D, { encounterId: E1, bedId: B2 })).status === 409)
+const E1b = await enc(pid, D2)
+check('same patient via another encounter → 409', (await call('POST', '/hospitalization/admissions', D2, { encounterId: E1b, bedId: B2 })).status === 409)
+const pid2 = await patient(7002)
+const E2a = await enc(pid2), E2b = await enc(pid2, D2)
+const race = await Promise.all([call('POST', '/hospitalization/admissions', D, { encounterId: E2a, bedId: B3 }), call('POST', '/hospitalization/admissions', D2, { encounterId: E2b, bedId: B4 })])
+check('concurrent admissions of one patient into two beds → exactly one', race.filter(ok).length === 1 && race.filter(r => r.status === 409).length === 1, race.map(fmt).join(' | '))
+check('DB holds a single active admission per patient', sql(`select count(*) from admissions where patient_id='${pid2}' and status='active'`) === '1')
+await call('POST', `/clinical/encounters/${E1b}/diagnoses`, D2, { code: 'R50.9', description: 'Fiebre', diagnosisType: 'primary' })
+await call('PATCH', `/clinical/encounters/${E1b}/close`, D2)
+check('admission from a closed encounter → 409', (await call('POST', '/hospitalization/admissions', D2, { encounterId: E1b, bedId: B2 })).status === 409)
+const note = await call('POST', `/hospitalization/admissions/${adm.data.id}/nursing-notes`, D, { content: 'Paciente estable' })
+const amend = await call('POST', `/hospitalization/nursing-notes/${note.data?.id}/amendments`, D, { content: 'Corrección de hora', reason: 'Error de digitación' })
+check('nursing note + amendment created', ok(note) && ok(amend), `${fmt(note)} ${fmt(amend)}`)
+check('DB: nursing note amendments are immutable', /append-only/.test(sqlErr(`update nursing_note_amendments set content='x' where id='${amend.data?.id}'`)))
+// Censo y enmiendas desde el backend (el frontend ya no guarda datos de pacientes en el navegador)
+const census = await call('GET', '/hospitalization/admissions', D)
+const row = census.data?.find?.(a => a.id === adm.data.id)
+check('census lists the active admission with patient name and current bed', ok(census) && row?.bedCode === '101' && row?.ward === 'Medicina interna' && typeof row?.patientName === 'string' && row.patientName.length > 0, fmt(census))
+check('census only returns active admissions', ok(census) && census.data.every(a => a.status === 'active'))
+check('census requires admission:read', (await call('GET', '/hospitalization/admissions', PH)).status === 403)
+const notesRes = await call('GET', `/hospitalization/admissions/${adm.data.id}/nursing-notes`, D)
+const listed = notesRes.data?.find?.(n => n.id === note.data?.id)
+check('nursing notes come with their amendments', ok(notesRes) && listed?.amendments?.length === 1 && listed.amendments[0].id === amend.data?.id && listed.amendments[0].reason === 'Error de digitación', fmt(notesRes))
+check('DB: API role cannot write the global permissions catalog', sql(`select (has_table_privilege('hospital_app','permissions','INSERT') or has_table_privilege('hospital_app','permissions','UPDATE') or has_table_privilege('hospital_app','permissions','DELETE'))::text`) === 'false')
+check('DB: API role can still read the permissions catalog', sql(`select has_table_privilege('hospital_app','permissions','SELECT')::text`) === 'true')
+check('admission audit written in the same transaction', sql(`select count(*) from audit_logs where resource_type='admission' and action='CREATE' and resource_id='${adm.data.id}'`) === '1')
+void T
+report()

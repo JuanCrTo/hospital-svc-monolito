@@ -1,0 +1,260 @@
+// Mantenimiento de equipos médicos: planes preventivos, generación idempotente, órdenes con máquina de estados en BD, equipo
+// in_maintenance/active en la misma transacción, costos exactos, aprobación con separación de funciones, historial inmutable, CSV.
+import { BASE, appSql, call as call0, check, day, fmt, ok, report, setupTenant, sql, sqlErr, uid } from '../lib.mjs'
+
+const call = async (...args) => { try { return await call0(...args) } catch { return await call0(...args) } }
+const { T, F1, tokens } = await setupTenant('mnt', 'admin@t.test', [
+  ['doc@t.test', ['biomedical_technician']], ['dir@t.test', ['maintenance_approver']], ['local@t.test', ['nurse']], ['shared@t.test', ['biomedical_technician']]
+])
+const A = tokens.admin, TECH = tokens['doc@t.test'], APPR = tokens['dir@t.test'], NURSE = tokens['local@t.test'], TECH2 = tokens['shared@t.test']
+const techId = uid('doc@t.test'), apprId = uid('dir@t.test'), nurseId = uid('local@t.test'), adminId = uid('admin@t.test')
+const T2 = await setupTenant('mnt2', 'badmin@t.test', [])
+const B2 = T2.tokens.admin
+const ctx = `select set_config('app.tenant_id','${T.id}',false);`
+let n = 0
+const newEq = (status = 'active', tenant = T.id, facility = F1) => {
+  n++
+  const id = sql(`insert into medical_equipment (tenant_id,facility_id,name,brand,model,serial_number,category,risk_class,acquisition_date,useful_life_months,acquisition_cost) values ('${tenant}','${facility}','Equipo ${n}','Marca','Modelo','SN-MNT-${n}-${tenant.slice(0, 4)}','monitoring','IIa','2024-01-01',120,1000000) returning id`).match(/[0-9a-f-]{36}/)[0]
+  if (status !== 'active') sql(`update medical_equipment set status='${status}', change_reason='prueba', changed_by='${uid('admin@t.test')}' where id='${id}'`)
+  return id
+}
+const eqStatus = id => sql(`select status from medical_equipment where id='${id}'`)
+const supplier = (status, tax) => {
+  const id = sql(`insert into suppliers (tenant_id,code,name,tax_id,tax_id_dv,supplier_type) values ('${T.id}','PRV-9${tax.slice(-5)}','Proveedor ${tax}','${tax}',supplier_nit_dv('${tax}'),'servicios') returning id`).match(/[0-9a-f-]{36}/)[0]
+  if (status !== 'active') sql(`update suppliers set status='${status}', status_reason='prueba', status_changed_by='${uid('admin@t.test')}' where id='${id}'`)
+  return id
+}
+const S1 = supplier('active', '900123456'), S2 = supplier('inactive', '900654321')
+const E1 = newEq(), E2 = newEq(), E3 = newEq(), E4 = newEq(), E5 = newEq(), EDEC = newEq('decommissioned'), EOTHER = newEq('active', T2.T.id, T2.F1)
+
+// ── Configuración sin valores sembrados ──────────────────────────
+const s0 = await call('GET', '/maintenance/settings', TECH)
+check('threshold is not seeded (unconfigured)', ok(s0) && s0.data.configured === false && s0.data.highCostThreshold === null, fmt(s0))
+check('settings need maintenance:approve (technician → 403)', (await call('PUT', '/maintenance/settings', TECH, { highCostThreshold: 1000 })).status === 403)
+check('negative threshold → 400', (await call('PUT', '/maintenance/settings', APPR, { highCostThreshold: -1 })).status === 400)
+check('unknown field → 400 (forbidNonWhitelisted)', (await call('PUT', '/maintenance/settings', APPR, { highCostThreshold: 10, foo: 1 })).status === 400)
+check('DB: negative threshold rejected', /chk_maintenance_settings_threshold/.test(sqlErr(`${ctx} insert into maintenance_settings (tenant_id,high_cost_threshold) values ('${T.id}',-1)`)))
+
+// ── Planes ───────────────────────────────────────────────────────
+const plan = (b, tok = TECH) => call('POST', '/maintenance/plans', tok, { frequencyUnit: 'months', frequencyValue: 3, startOn: day(-200), ...b })
+const p1 = await plan({ equipmentId: E1, name: 'Calibración trimestral', checklist: [{ description: 'Limpiar sensores' }, { description: 'Verificar batería', isRequired: false }] })
+check('plan created; next due = start + 3 months (computed by DB)', ok(p1) && p1.data.nextDueOn === sql(`select (date '${day(-200)}' + interval '3 months')::date`), fmt(p1))
+check('plan needs maintenance:write (nurse → 403, approver → 403)', (await plan({ equipmentId: E1, name: 'x' }, NURSE)).status === 403 && (await plan({ equipmentId: E1, name: 'x' }, APPR)).status === 403)
+check('frequency 0 → 400', (await plan({ equipmentId: E1, name: 'Cero', frequencyValue: 0 })).status === 400)
+check('months above 120 → 400', (await plan({ equipmentId: E1, name: 'Larga', frequencyValue: 121 })).status === 400)
+check('unknown field → 400', (await plan({ equipmentId: E1, name: 'Extra', bogus: 1 })).status === 400)
+check('duplicate plan name on the same equipment → 409', (await plan({ equipmentId: E1, name: 'Calibración trimestral' })).status === 409)
+check('equipment of another hospital → 404', (await plan({ equipmentId: EOTHER, name: 'Ajeno' })).status === 404)
+check('decommissioned equipment cannot get a plan → 409 (Spanish message)', await (async () => { const r = await plan({ equipmentId: EDEC, name: 'Baja' }); return r.status === 409 && /baja/.test(r.message) })())
+check('inactive supplier in a plan → 409', (await plan({ equipmentId: E1, name: 'Con proveedor inactivo', supplierId: S2 })).status === 409)
+const p2 = await plan({ equipmentId: E2, name: 'Revisión mensual', frequencyUnit: 'days', frequencyValue: 30, startOn: day(-100), requiresDowntime: true, supplierId: S1 })
+check('plan in days: next due = start + 30 days', ok(p2) && p2.data.nextDueOn === day(-70), fmt(p2))
+const p3 = await plan({ equipmentId: E3, name: 'Futuro', frequencyUnit: 'days', frequencyValue: 365, startOn: day(0) })
+check('future plan is not due', ok(p3) && p3.data.nextDueOn === day(365))
+const chg = await call('PATCH', `/maintenance/plans/${p3.data.id}`, TECH, { frequencyValue: 10 })
+check('changing the frequency recalculates the next date', ok(chg) && chg.data.nextDueOn === day(10), fmt(chg))
+check('plan list filters by due date', (await call('GET', `/maintenance/plans?dueBy=${day(0)}`, TECH)).data.length === 2)
+check('DB: plan frequency unit check', /chk_maintenance_plans_unit/.test(sqlErr(`${ctx} update maintenance_plans set frequency_unit='weeks' where id='${p1.data.id}'`)))
+check('DB: plans cannot be deleted', /no se eliminan/.test(sqlErr(`${ctx} delete from maintenance_plans where id='${p1.data.id}'`)))
+check('DB: plan equipment cannot change', /no pueden cambiar/.test(sqlErr(`${ctx} update maintenance_plans set equipment_id='${E2}' where id='${p1.data.id}'`)))
+
+// ── Generación preventiva idempotente ────────────────────────────
+check('generation needs maintenance:write (nurse → 403)', (await call('POST', '/maintenance/orders/generate-preventive', NURSE, {})).status === 403)
+const g1 = await call('POST', '/maintenance/orders/generate-preventive', TECH, {})
+check('generates one order per due plan (2)', ok(g1) && g1.data.generated.length === 2, fmt(g1))
+const g2 = await call('POST', '/maintenance/orders/generate-preventive', TECH, {})
+check('second run generates nothing (idempotent)', ok(g2) && g2.data.generated.length === 0)
+const ordP1 = (await call('GET', `/maintenance/orders?orderType=preventive&equipmentId=${E1}`, TECH)).data.items[0]
+const dP1 = await call('GET', `/maintenance/orders/${ordP1.id}`, TECH)
+check('preventive order has code MNT-, status requested, due date and copied checklist', /^MNT-\d{6}$/.test(ordP1.code) && ordP1.status === 'requested' && ordP1.dueOn === p1.data.nextDueOn && dP1.data.checklist.length === 2 && dP1.data.checklist[1].isRequired === false, fmt(dP1))
+check('generated order takes downtime/supplier from the plan', (await call('GET', `/maintenance/orders?equipmentId=${E2}`, TECH)).data.items[0].requiresDowntime === true)
+// Concurrencia: 6 generaciones simultáneas sobre un plan nuevo vencido
+const p4 = await plan({ equipmentId: E4, name: 'Concurrente', frequencyUnit: 'days', frequencyValue: 7, startOn: day(-60) })
+const gs = await Promise.all(Array.from({ length: 6 }, () => call('POST', '/maintenance/orders/generate-preventive', TECH, {})))
+check('6 simultaneous generations → exactly one order for the plan', gs.every(r => ok(r)) && Number(sql(`select count(*) from maintenance_orders where plan_id='${p4.data.id}'`)) === 1, gs.map(r => r.status).join(','))
+check('DB: a second open preventive order for the plan is rejected', /uq_maintenance_orders_plan_open|uq_maintenance_orders_plan_due/.test(sqlErr(`${ctx} insert into maintenance_orders (tenant_id,facility_id,code,equipment_id,plan_id,order_type,title,due_on,requested_by) values ('${T.id}','${F1}','MNT-X1','${E1}','${p1.data.id}','preventive','dup','${day(1)}','${techId}')`)))
+check('DB: preventive without plan violates the check', /chk_maintenance_orders_plan/.test(sqlErr(`${ctx} insert into maintenance_orders (tenant_id,facility_id,code,equipment_id,order_type,title,requested_by) values ('${T.id}','${F1}','MNT-X2','${E1}','preventive','x','${techId}')`)))
+
+// ── Solicitudes correctivas ──────────────────────────────────────
+const req = (b, tok = NURSE) => call('POST', '/maintenance/orders', tok, { equipmentId: E5, title: 'No enciende', ...b })
+const c1 = await req({ description: 'El monitor no enciende', priority: 'high' })
+check('any staff with maintenance:request can ask for corrective maintenance', ok(c1) && c1.data.status === 'requested' && c1.data.orderType === 'corrective' && c1.data.requestedBy === nurseId, fmt(c1))
+check('unauthenticated request → 401', (await call('POST', '/maintenance/orders', null, { equipmentId: E5, title: 'x' })).status === 401)
+check('unknown equipment → 404, equipment of another hospital → 404', (await req({ equipmentId: '00000000-0000-4000-8000-000000000000' })).status === 404 && (await req({ equipmentId: EOTHER })).status === 404)
+check('decommissioned equipment → 409', (await req({ equipmentId: EDEC })).status === 409)
+check('empty title → 400', (await req({ title: '' })).status === 400)
+const mine = await call('GET', '/maintenance/orders/mine', NURSE)
+check('"mine" lists own requests without costs', ok(mine) && mine.data.items.length === 1 && !('totalCost' in mine.data.items[0]), fmt(mine))
+check('nurse cannot list all orders (needs maintenance:read) → 403', (await call('GET', '/maintenance/orders', NURSE)).status === 403)
+check('a requester cannot read someone else\'s request via "mine"', (await call('GET', `/maintenance/orders/mine/${c1.data.id}`, TECH)).status === 404 && ok(await call('GET', `/maintenance/orders/mine/${c1.data.id}`, NURSE)))
+
+// ── Flujo de estados ─────────────────────────────────────────────
+const id1 = c1.data.id
+const sched = (id, b, tok = TECH) => call('POST', `/maintenance/orders/${id}/schedule`, tok, { scheduledFor: new Date(Date.now() + 86400e3).toISOString(), ...b })
+check('start before schedule → 409', (await call('POST', `/maintenance/orders/${id1}/start`, TECH)).status === 409)
+check('complete before start → 409', (await call('POST', `/maintenance/orders/${id1}/complete`, TECH, { resolution: 'x' })).status === 409)
+check('schedule without executor → 400; both executors → 400', (await sched(id1, {})).status === 400 && (await sched(id1, { assignedUserId: techId, supplierId: S1 })).status === 400)
+check('schedule with an inactive supplier → 409', (await sched(id1, { supplierId: S2 })).status === 409)
+check('schedule with a user outside the hospital → 400', (await sched(id1, { assignedUserId: uid('badmin@t.test') })).status === 400)
+check('requester cannot schedule (nurse → 403)', (await sched(id1, { assignedUserId: techId }, NURSE)).status === 403)
+const sc = await sched(id1, { assignedUserId: techId })
+check('scheduled with internal technician', ok(sc) && sc.data.status === 'scheduled' && sc.data.assignedUserId === techId, fmt(sc))
+check('equipment stays active while only scheduled', eqStatus(E5) === 'active')
+check('DB: scheduled order cannot go back to requested', /Transición de orden inválida/.test(sqlErr(`${ctx} update maintenance_orders set status='requested' where id='${id1}'`)))
+check('DB: scheduled cannot jump to completed', /Transición de orden inválida/.test(sqlErr(`${ctx} update maintenance_orders set status='completed' where id='${id1}'`)))
+const st = await call('POST', `/maintenance/orders/${id1}/start`, TECH)
+check('start → in_progress and the equipment goes to in_maintenance (same transaction)', ok(st) && st.data.status === 'in_progress' && eqStatus(E5) === 'in_maintenance', fmt(st))
+const c2 = await req({ title: 'Segunda falla' })
+await sched(c2.data.id, { supplierId: S1 })
+const st2 = await call('POST', `/maintenance/orders/${c2.data.id}/start`, TECH)
+check('second downtime order cannot start while the equipment is under maintenance → 409', st2.status === 409, fmt(st2))
+check('...and stays scheduled', sql(`select status from maintenance_orders where id='${c2.data.id}'`) === 'scheduled')
+check('equipment history recorded the status change', Number(sql(`select count(*) from equipment_history where equipment_id='${E5}' and to_status='in_maintenance'`)) === 1)
+// Checklist, repuestos y costos
+const ck = await call('POST', `/maintenance/orders/${id1}/checklist`, TECH, { description: 'Probar alarma' })
+check('checklist item added to an open order', ok(ck) && ck.data.checklist.length === 1)
+const complete = (id, tok = TECH, resolution = 'Se reemplazó la fuente') => call('POST', `/maintenance/orders/${id}/complete`, tok, { resolution })
+const rc = await complete(id1)
+check('required checklist item pending → 409 with count', rc.status === 409 && /1 actividad/.test(rc.message), fmt(rc))
+check('checklist item can be marked done', ok(await call('PATCH', `/maintenance/orders/${id1}/checklist/${ck.data.checklist[0].id}`, TECH, { isDone: true, notes: 'OK' })))
+check('DB: checklist item description is immutable', /Solo se puede marcar el avance/.test(sqlErr(`${ctx} update maintenance_order_checklist set description='otra' where order_id='${id1}'`)))
+const pt1 = await call('POST', `/maintenance/orders/${id1}/parts`, TECH, { description: 'Fuente de poder', partCode: 'FP-1', quantity: 3, unitCost: 12345.6789 })
+check('part line cost is exact: round(3 × 12345.6789, 2) = 37037.04', ok(pt1) && pt1.data.parts[0].lineCost === 37037.04 && pt1.data.partsCost === 37037.04, fmt(pt1))
+check('part with zero quantity → 400; negative cost → 400', (await call('POST', `/maintenance/orders/${id1}/parts`, TECH, { description: 'x', quantity: 0, unitCost: 1 })).status === 400 && (await call('POST', `/maintenance/orders/${id1}/parts`, TECH, { description: 'x', quantity: 1, unitCost: -1 })).status === 400)
+check('DB: part lines are immutable', /no se modifican/.test(sqlErr(`${ctx} update maintenance_order_parts set quantity=9 where order_id='${id1}'`)))
+const pt2 = await call('POST', `/maintenance/orders/${id1}/parts`, TECH, { description: 'Tornillos', quantity: 10, unitCost: 0.1 })
+check('totals follow the lines (parts 37038.04)', pt2.data.partsCost === 37038.04, fmt(pt2))
+check('external cost without supplier → 409 (CHECK)', (await call('PATCH', `/maintenance/orders/${id1}`, TECH, { externalCost: 100 })).status === 409)
+const up = await call('PATCH', `/maintenance/orders/${id1}`, TECH, { laborCost: 50000.5 })
+check('labor cost updates total = labor + external + parts (all numeric(14,2))', ok(up) && up.data.totalCost === 87038.54, fmt(up))
+check('more than 2 decimals in labor cost → 400', (await call('PATCH', `/maintenance/orders/${id1}`, TECH, { laborCost: 1.234 })).status === 400)
+check('cost fields cannot be forced to a wrong total via SQL (BD recalculates)', (() => { sqlErr(`${ctx} update maintenance_orders set total_cost=1 where id='${id1}'`); return sql(`select total_cost from maintenance_orders where id='${id1}'`) === '87038.54' })())
+await new Promise(r => setTimeout(r, 1500))
+const done = await complete(id1)
+check('complete → completed, equipment back to active, downtime and total computed', ok(done) && done.data.status === 'completed' && eqStatus(E5) === 'active' && done.data.downtimeMinutes >= 1 && done.data.totalCost === 87038.54, fmt(done))
+check('downtime = ceil(minutes between start and completion)', Number(sql(`select ceil(extract(epoch from (completed_at - started_at))/60) = downtime_minutes from maintenance_orders where id='${id1}'`) === 't'))
+check('history row written (immutable) for the equipment', Number(sql(`select count(*) from maintenance_history where equipment_id='${E5}' and order_id='${id1}' and outcome='completed' and total_cost=87038.54`)) === 1)
+check('completed order is frozen: API → 409, parts → 409, schedule → 409', (await call('PATCH', `/maintenance/orders/${id1}`, TECH, { laborCost: 1 })).status === 409 && (await call('POST', `/maintenance/orders/${id1}/parts`, TECH, { description: 'x', quantity: 1, unitCost: 1 })).status === 409 && (await call('POST', `/maintenance/orders/${id1}/cancel`, TECH, { reason: 'x' })).status === 409)
+check('DB: completed order cannot be modified', /ya no admite cambios/.test(sqlErr(`${ctx} update maintenance_orders set priority='low' where id='${id1}'`)))
+check('DB: orders cannot be deleted', /no se eliminan/.test(sqlErr(`${ctx} delete from maintenance_orders where id='${id1}'`)))
+check('DB: history is immutable (update and delete)', /(immutable|cannot be modified|append)/i.test(sqlErr(`${ctx} update maintenance_history set total_cost=0 where order_id='${id1}'`)) && /(immutable|cannot be modified|append)/i.test(sqlErr(`${ctx} delete from maintenance_history where order_id='${id1}'`)))
+check('DB: events are immutable', /(immutable|cannot be modified|append)/i.test(sqlErr(`${ctx} delete from maintenance_order_events where order_id='${id1}'`)))
+check('events trace requested → scheduled → in_progress → completed', sql(`select string_agg(to_status, '>' order by changed_at) from maintenance_order_events where order_id='${id1}'`) === 'requested>scheduled>in_progress>completed')
+check('equipment history endpoint', await (async () => { const h = await call('GET', `/maintenance/equipment/${E5}/history`, TECH); return ok(h) && h.data.length === 1 && h.data[0].orderCode === done.data.code })())
+check('other hospital cannot read our equipment history → 404', (await call('GET', `/maintenance/equipment/${E5}/history`, B2)).status === 404)
+
+// ── El preventivo completado avanza el plan ──────────────────────
+const idP = ordP1.id
+await sched(idP, { assignedUserId: techId })
+await call('POST', `/maintenance/orders/${idP}/start`, TECH)
+const dP = await call('GET', `/maintenance/orders/${idP}`, TECH)
+check('preventive without downtime keeps the equipment active while in progress', eqStatus(E1) === 'active' && dP.data.requiresDowntime === false)
+check('required preventive checklist blocks completion', (await complete(idP)).status === 409)
+await call('PATCH', `/maintenance/orders/${idP}/checklist/${dP.data.checklist[0].id}`, TECH, { isDone: true })
+const doneP = await complete(idP)
+const pAfter = await call('GET', `/maintenance/plans/${p1.data.id}`, TECH)
+check('preventive completed (optional item pending is fine) and the plan advances: last_done = today, next = +3 months', ok(doneP) && pAfter.data.lastDoneOn === day(0) && pAfter.data.nextDueOn === sql(`select (current_date + interval '3 months')::date`), fmt(pAfter))
+check('generation after completion does not re-create the order until the next due date', (await call('POST', '/maintenance/orders/generate-preventive', TECH, {})).data.generated.length === 0)
+
+// ── Cancelación ──────────────────────────────────────────────────
+check('cancel without reason → 400', (await call('POST', `/maintenance/orders/${c2.data.id}/cancel`, TECH, {})).status === 400)
+check('DB: cancel without reason rejected', /requiere un motivo/.test(sqlErr(`${ctx} update maintenance_orders set status='cancelled' where id='${c2.data.id}'`)))
+const cx = await call('POST', `/maintenance/orders/${c2.data.id}/cancel`, TECH, { reason: 'Se resolvió con el proveedor' })
+check('scheduled order cancelled with reason', ok(cx) && cx.data.status === 'cancelled' && cx.data.cancelReason === 'Se resolvió con el proveedor', fmt(cx))
+check('cancelled order is frozen', (await call('POST', `/maintenance/orders/${c2.data.id}/start`, TECH)).status === 409)
+const c3 = await req({ title: 'Cancelada en curso', equipmentId: E3 })
+await sched(c3.data.id, { assignedUserId: techId })
+await call('POST', `/maintenance/orders/${c3.data.id}/start`, TECH)
+check('in-progress order puts the equipment in maintenance', eqStatus(E3) === 'in_maintenance')
+check('cancelling an in-progress order returns the equipment to active', ok(await call('POST', `/maintenance/orders/${c3.data.id}/cancel`, TECH, { reason: 'Falsa alarma' })) && eqStatus(E3) === 'active')
+check('cancelled orders go to the equipment history', Number(sql(`select count(*) from maintenance_history where equipment_id='${E3}' and outcome='cancelled'`)) === 1)
+
+// ── Aprobación de costo alto y separación de funciones ───────────
+check('threshold configured by the approver', ok(await call('PUT', '/maintenance/settings', APPR, { highCostThreshold: 100000, preventiveGraceDays: 5 })))
+const e6 = newEq()
+const h1 = await req({ equipmentId: e6, title: 'Costosa' })
+await sched(h1.data.id, { supplierId: S1 })
+await call('POST', `/maintenance/orders/${h1.data.id}/start`, TECH)
+await call('PATCH', `/maintenance/orders/${h1.data.id}`, TECH, { externalCost: 500000 })
+const noApp = await complete(h1.data.id)
+check('cost over the threshold without approval → 409 explaining the cap', noApp.status === 409 && /supera el tope/.test(noApp.message), fmt(noApp))
+check('technician cannot approve (403)', (await call('POST', `/maintenance/orders/${h1.data.id}/approve-cost`, TECH)).status === 403)
+const own = await req({ equipmentId: e6, title: 'Solicitud del aprobador' }, APPR)
+await sched(own.data.id, { assignedUserId: techId })
+check('the requester cannot approve their own request (approver asked for it) → 409', (await call('POST', `/maintenance/orders/${own.data.id}/approve-cost`, APPR)).status === 409)
+check('DB: approver = requester violates the check', /chk_maintenance_orders_sod/.test(sqlErr(`${ctx} update maintenance_orders set approved_by='${apprId}', approved_at=now(), approved_total=1 where id='${own.data.id}'`)))
+await call('POST', `/maintenance/orders/${own.data.id}/cancel`, TECH, { reason: 'Prueba' })
+const ap = await call('POST', `/maintenance/orders/${h1.data.id}/approve-cost`, APPR)
+check('approver approves the current total', ok(ap) && ap.data.approvedTotal === 500000 && ap.data.approvedBy === apprId, fmt(ap))
+await call('POST', `/maintenance/orders/${h1.data.id}/parts`, TECH, { description: 'Repuesto extra', quantity: 1, unitCost: 1000 })
+const stale = await complete(h1.data.id)
+check('cost raised after approval → completion needs a new approval', stale.status === 409 && /aprobación/.test(stale.message), fmt(stale))
+await call('POST', `/maintenance/orders/${h1.data.id}/approve-cost`, APPR)
+const okH = await complete(h1.data.id)
+check('completed with a valid approval', ok(okH) && okH.data.totalCost === 501000, fmt(okH))
+// Quien completa no aprueba (tenant_admin tiene ambos permisos)
+const e7 = newEq()
+const h2 = await req({ equipmentId: e7, title: 'Costosa 2' })
+await sched(h2.data.id, { supplierId: S1 }, A)
+await call('POST', `/maintenance/orders/${h2.data.id}/start`, A)
+await call('PATCH', `/maintenance/orders/${h2.data.id}`, A, { externalCost: 300000 })
+await call('POST', `/maintenance/orders/${h2.data.id}/approve-cost`, A)
+const self = await complete(h2.data.id, A)
+check('the person who completes cannot also be the approver (even tenant_admin) → 409', self.status === 409 && /no puede ser quien completa/.test(self.message), fmt(self))
+check('another approver unblocks it', ok(await call('POST', `/maintenance/orders/${h2.data.id}/approve-cost`, APPR)) && ok(await complete(h2.data.id, A)))
+check('role assignment: execute + approve cannot be combined in one user', (await call('POST', '/iam/memberships', A, { email: 'billing@t.test', roleIds: [(await call('GET', '/iam/roles', A)).data.find(r => r.code === 'biomedical_technician').id, (await call('GET', '/iam/roles', A)).data.find(r => r.code === 'maintenance_approver').id] })).status >= 400)
+
+// ── Concurrencia ─────────────────────────────────────────────────
+const e8 = newEq()
+const k1 = await req({ equipmentId: e8, title: 'Carrera de inicio' })
+await sched(k1.data.id, { assignedUserId: techId })
+const starts = await Promise.all(Array.from({ length: 6 }, () => call('POST', `/maintenance/orders/${k1.data.id}/start`, TECH)))
+check('6 simultaneous starts of one order → exactly one succeeds, the rest 409', starts.filter(r => r.status === 200).length === 1 && starts.filter(r => r.status === 409).length === 5, starts.map(r => r.status).join(','))
+check('equipment is in_maintenance once', eqStatus(e8) === 'in_maintenance')
+const completes = await Promise.all(Array.from({ length: 5 }, () => complete(k1.data.id)))
+check('5 simultaneous completions → one succeeds, history written once, equipment active', completes.filter(r => r.status === 200).length === 1 && Number(sql(`select count(*) from maintenance_history where order_id='${k1.data.id}'`)) === 1 && eqStatus(e8) === 'active', completes.map(r => r.status).join(','))
+const e9 = newEq()
+const ka = await req({ equipmentId: e9, title: 'A' }), kb = await req({ equipmentId: e9, title: 'B' })
+await sched(ka.data.id, { assignedUserId: techId }); await sched(kb.data.id, { assignedUserId: techId })
+const dual = await Promise.all([call('POST', `/maintenance/orders/${ka.data.id}/start`, TECH), call('POST', `/maintenance/orders/${kb.data.id}/start`, TECH2)])
+check('two orders on the same equipment starting together → only one gets the equipment', dual.filter(r => r.status === 200).length === 1 && dual.filter(r => r.status === 409).length === 1, dual.map(r => r.status).join(','))
+const e10 = newEq()
+const kc = await req({ equipmentId: e10, title: 'Parts vs complete' })
+await sched(kc.data.id, { assignedUserId: techId }); await call('POST', `/maintenance/orders/${kc.data.id}/start`, TECH)
+const mix = await Promise.all([complete(kc.data.id), ...Array.from({ length: 4 }, (_, i) => call('POST', `/maintenance/orders/${kc.data.id}/parts`, TECH, { description: `P${i}`, quantity: 1, unitCost: 10 }))])
+const finalTotal = sql(`select total_cost = parts_cost + labor_cost + external_cost and parts_cost = (select coalesce(sum(line_cost),0) from maintenance_order_parts where order_id='${kc.data.id}') from maintenance_orders where id='${kc.data.id}'`)
+check('parts added while completing: stored total always equals the lines that made it before closing', finalTotal === 't' && mix[0].status === 200, mix.map(r => r.status).join(','))
+
+// ── Indicadores y CSV ────────────────────────────────────────────
+const ind = await call('GET', `/maintenance/indicators?from=${day(-400)}&to=${day(0)}`, TECH)
+check('indicators: preventive compliance, MTTR and cost per equipment', ok(ind) && ind.data.preventive.completed >= 1 && ind.data.corrective.completed >= 3 && ind.data.corrective.mttrHours !== null && ind.data.costByEquipment.length >= 3 && ind.data.totalCost >= 87038.54 + 501000, fmt(ind))
+const pc = ind.data?.preventive
+check('compliance % = completed / planned', pc && pc.planned >= pc.completed && Math.abs(pc.compliancePct - (pc.completed / pc.planned) * 100) < 0.01, JSON.stringify(pc))
+const costE5 = ind.data?.costByEquipment.find(c => c.equipmentId === E5)
+check('cost for E5 = 87038.54 (exact)', costE5?.totalCost === 87038.54 && costE5.correctiveCost === 87038.54, JSON.stringify(costE5))
+check('indicators need maintenance:read (nurse → 403); invalid range → 400', (await call('GET', `/maintenance/indicators?from=${day(-30)}&to=${day(0)}`, NURSE)).status === 403 && (await call('GET', `/maintenance/indicators?from=${day(0)}&to=${day(-30)}`, TECH)).status === 400)
+await call('POST', '/maintenance/orders', NURSE, { equipmentId: E5, title: '=HYPERLINK("http://x")' })
+const res = await fetch(`${BASE}/maintenance/export?from=${day(-30)}&to=${day(1)}`, { headers: { authorization: `Bearer ${TECH}` } })
+const csv = await res.text()
+check('CSV export: text/csv, header, rows and formula injection neutralized', res.status === 200 && /text\/csv/.test(res.headers.get('content-type')) && csv.startsWith('code,equipment_code') && csv.split('\n').length > 5 && csv.includes(`"'=HYPERLINK`), csv.slice(0, 200))
+check('CSV export is audited (EXPORT)', Number(sql(`select count(*) from audit_logs where resource_type='maintenance_order' and action='EXPORT' and tenant_id='${T.id}'`)) === 1)
+check('CSV export needs permission (nurse → 403)', (await fetch(`${BASE}/maintenance/export?from=${day(-30)}&to=${day(1)}`, { headers: { authorization: `Bearer ${NURSE}` } })).status === 403)
+
+// ── Aislamiento entre hospitales ─────────────────────────────────
+check('other hospital sees no orders / plans', (await call('GET', '/maintenance/orders', B2)).data.items.length === 0 && (await call('GET', '/maintenance/plans', B2)).data.length === 0)
+check('other hospital: order detail / start → 404', (await call('GET', `/maintenance/orders/${id1}`, B2)).status === 404 && (await call('POST', `/maintenance/orders/${id1}/start`, B2)).status === 404)
+check('other hospital cannot approve our order → 404', (await call('POST', `/maintenance/orders/${h1.data.id}/approve-cost`, B2)).status === 404)
+check('other hospital has no threshold of ours', (await call('GET', '/maintenance/settings', B2)).data.configured === false)
+check('app role without context cannot read orders (RLS)', appSql('select count(*) from maintenance_orders') === 'OK' && /row-level security|no existe en esta sede/.test(appSql(`insert into maintenance_orders (tenant_id,facility_id,code,equipment_id,order_type,title,requested_by) values ('${T.id}','${F1}','RLS-1','${E1}','corrective','x','${techId}')`)))
+check('app role cannot delete orders/plans or edit history', /permission denied/.test(appSql('delete from maintenance_orders')) && /permission denied/.test(appSql('delete from maintenance_plans')) && /permission denied/.test(appSql('update maintenance_history set total_cost=0')))
+check('DB: cross-facility equipment rejected on order insert', (() => { const f2 = sql(`insert into facilities (tenant_id,name,code) values ('${T.id}','F2','F2') returning id`).match(/[0-9a-f-]{36}/)?.[0]; return !f2 || /no existe en esta sede/.test(sqlErr(`${ctx} insert into maintenance_orders (tenant_id,facility_id,code,equipment_id,order_type,title,requested_by) values ('${T.id}','${f2}','MNT-X9','${E1}','corrective','x','${techId}')`)) })())
+
+// ── Auditoría ────────────────────────────────────────────────────
+const actions = sql(`select string_agg(distinct action, ',' order by action) from audit_logs where resource_type='maintenance_order' and tenant_id='${T.id}'`)
+check('orders audited: CREATE, READ (costs), STATE_CHANGE, UPDATE, EXPORT', actions === 'CREATE,EXPORT,READ,STATE_CHANGE,UPDATE', actions)
+check('reads of orders record that they include costs', Number(sql(`select count(*) from audit_logs where resource_type='maintenance_order' and action='READ' and after_summary->>'includesCosts'='true'`)) >= 3)
+check('state changes carry before/after and actor', Number(sql(`select count(*) from audit_logs where resource_type='maintenance_order' and action='STATE_CHANGE' and before_summary->>'status' is not null and after_summary->>'status' is not null and actor_user_id is not null`)) >= 8)
+check('plan creation, settings and indicator reads are audited', Number(sql(`select count(*) from audit_logs where tenant_id='${T.id}' and ((resource_type='maintenance_plan' and action='CREATE') or (resource_type='maintenance_settings' and action='UPDATE') or (resource_type='maintenance_indicators' and action='READ'))`)) >= 5)
+check('audit atomicity: failed completion left no STATE_CHANGE to completed', Number(sql(`select count(*) from audit_logs where resource_type='maintenance_order' and resource_id='${h1.data.id}' and after_summary->>'status'='completed'`)) === 1)
+
+report()
