@@ -5,5 +5,5 @@ export class InventoryResponseDto {
   @ApiProperty() lotNumber: string
   @ApiProperty() expiresOn: string
   @ApiProperty() quantityOnHand: number
-  @ApiProperty({ nullable: true }) unitCost: string | null
+  @ApiProperty({ nullable: true, description: 'Costo unitario promedio del lote' }) unitCost: number | null
 }

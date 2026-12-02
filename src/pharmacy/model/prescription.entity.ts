@@ -5,6 +5,9 @@ import { Encounter } from '../../clinical/model/encounter.entity'
 import { PatientEntity } from '../../patient/model/patient.entity'
 import { UserEntity } from '../../user/model/user.entity'
 import { PrescriptionLine } from './prescription-line.entity'
+
+export type PrescriptionStatus = 'activa' | 'dispensada' | 'anulada'
+
 @Entity('prescriptions')
 @Index('idx_prescriptions_scope', ['tenantId', 'facilityId', 'encounterId'])
 export class Prescription {
@@ -20,6 +23,13 @@ export class Prescription {
   @Column({ name: 'prescribed_by', type: 'uuid' }) prescribedBy: string
   @ManyToOne(() => UserEntity, { nullable: false, onDelete: 'RESTRICT' }) @JoinColumn({ name: 'prescribed_by' }) prescriber: UserEntity
   @Column({ type: 'varchar', length: 1000, nullable: true }) instructions: string | null
+  /** activa → dispensada | anulada (terminales; lo garantiza el trigger prescription_guard). */
+  @Column({ type: 'varchar', length: 20, default: 'activa' }) status: PrescriptionStatus
+  @Column({ name: 'dispensed_at', type: 'timestamptz', nullable: true }) dispensedAt: Date | null
+  @Column({ name: 'dispensed_by', type: 'uuid', nullable: true }) dispensedBy: string | null
+  @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true }) cancelledAt: Date | null
+  @Column({ name: 'cancelled_by', type: 'uuid', nullable: true }) cancelledBy: string | null
+  @Column({ name: 'cancel_reason', type: 'varchar', length: 500, nullable: true }) cancelReason: string | null
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt: Date
   @OneToMany(() => PrescriptionLine, line => line.prescription) lines: PrescriptionLine[]
 }

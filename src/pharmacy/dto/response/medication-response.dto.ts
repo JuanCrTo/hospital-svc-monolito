@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger'
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 export class MedicationResponseDto {
   @ApiProperty() id: string
   @ApiProperty() code: string
@@ -8,4 +8,6 @@ export class MedicationResponseDto {
   @ApiProperty() unitOfMeasure: string
   @ApiProperty() status: string
   @ApiProperty() createdAt: Date
+  @ApiPropertyOptional({ nullable: true }) doseUnit: string | null
+  @ApiPropertyOptional({ nullable: true }) maxDailyDose: number | null
 }

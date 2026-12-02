@@ -1,3 +1,4 @@
+import { numericTransformer } from '../constants/dosing.constants'
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm'
 import { Tenant } from '../../tenant/model/tenant.entity'
 import { Facility } from '../../facility/model/facility.entity'
@@ -20,7 +21,8 @@ export class InventoryItem {
   @Column({ name: 'lot_number', type: 'varchar', length: 80 }) lotNumber: string
   @Column({ name: 'expires_on', type: 'date' }) expiresOn: string
   @Column({ name: 'quantity_on_hand', type: 'integer', default: 0 }) quantityOnHand: number
-  @Column({ name: 'unit_cost', type: 'numeric', precision: 12, scale: 2, nullable: true }) unitCost: string | null
+  /** Costo unitario promedio ponderado del lote; solo lo mueve el libro mayor (trigger). */
+  @Column({ name: 'unit_cost', type: 'numeric', precision: 14, scale: 4, nullable: true, transformer: numericTransformer }) unitCost: number | null
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt: Date
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' }) updatedAt: Date
   @OneToMany(() => StockMovement, movement => movement.inventoryItem) movements: StockMovement[]

@@ -10,6 +10,8 @@ export const mapMedication = (e: Medication): MedicationResponseDto => ({
   concentration: e.concentration,
   unitOfMeasure: e.unitOfMeasure,
   status: e.status,
+  doseUnit: e.doseUnit ?? null,
+  maxDailyDose: e.maxDailyDose ?? null,
   createdAt: e.createdAt
 })
 export const mapInventory = (e: InventoryItem): InventoryResponseDto => ({
