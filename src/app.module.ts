@@ -35,6 +35,7 @@ import { EmergencyCareModule } from './emergency-care/emergency-care.module'
 import { ProcedureModule } from './procedure/procedure.module'
 import { PatientFollowUpModule } from './patient-follow-up/patient-follow-up.module'
 import { EmployeeModule } from './employee/employee.module'
+import { LabModule } from './lab/lab.module'
 import { PayerModule } from './payer/payer.module'
 import { AgreementModule } from './agreement/agreement.module'
 import { CareAccessModule } from './care-access/care-access.module'
@@ -69,6 +70,7 @@ import { CareAccessModule } from './care-access/care-access.module'
     ProcedureModule,
     PatientFollowUpModule,
     EmployeeModule,
+    LabModule,
     PayerModule,
     AgreementModule,
     CareAccessModule,
